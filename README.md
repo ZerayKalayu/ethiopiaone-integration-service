@@ -1,10 +1,14 @@
-# EthiopiaOne Integration Service
+# EthiopiaOne Service Flow
 
 Spring Boot 3.3 microservice that orchestrates citizen service applications through Camunda 8 workflows, with email notifications, role-based access control, and JWT authentication.
 
 ## Workflow Process Diagram
 
 The passport application process follows a 4-step review chain with automated email notifications at every decision point.
+
+<details>
+<summary><strong>Click to expand workflow diagram</strong></summary>
+<br>
 
 ```mermaid
 flowchart LR
@@ -46,6 +50,8 @@ flowchart LR
     style GW2 fill:#FFC107,color:#000,stroke:none
     style GW3 fill:#FFC107,color:#000,stroke:none
 ```
+
+</details>
 
 ### Process Steps
 
@@ -91,7 +97,7 @@ The service automatically sends HTML emails at each stage:
 └──────────────────────────┬──────────────────────────────────────┘
                            │ HTTP / REST
 ┌──────────────────────────▼──────────────────────────────────────┐
-│                  Integration Service (this repo)                │
+│                Service Flow Backend (this repo)                  │
 │                                                                 │
 │  ┌─────────────┐  ┌──────────────┐  ┌────────────────────┐     │
 │  │ Auth (JWT)  │  │ Citizen Apps │  │ Workflow Engine    │     │
@@ -128,7 +134,7 @@ docker compose up -d
 This starts all services:
 | Service | URL |
 |---------|-----|
-| Integration Service | http://localhost:8084 |
+| Service Flow Backend | http://localhost:8084 |
 | Camunda 8 | http://localhost:8080 |
 | MailHog (email dev) | http://localhost:8025 |
 | MinIO | http://localhost:9000 |
