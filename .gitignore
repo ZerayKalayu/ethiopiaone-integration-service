@@ -1,0 +1,118 @@
+# =========================
+# Build output
+# =========================
+target/
+build/
+out/
+
+# =========================
+# Environment & secrets
+# =========================
+.env
+.env.*
+!.env.example
+
+# =========================
+# IDE
+# =========================
+.idea/
+*.iws
+*.iml
+*.ipr
+.vscode/
+*.swp
+*.swo
+*~
+.factorypath
+.project
+.classpath
+.settings/
+.springBeans
+.sts4-cache
+
+# =========================
+# NetBeans
+# =========================
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+
+# =========================
+# Eclipse / STS
+# =========================
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+# =========================
+# Maven wrapper
+# =========================
+.mvn/wrapper/maven-wrapper.jar
+
+# =========================
+# OS files
+# =========================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# =========================
+# Logs
+# =========================
+*.log
+logs/
+hs_err_pid*
+
+# =========================
+# Docker
+# =========================
+docker-compose.override.yml
+
+# =========================
+# OpenCode (AI tool)
+# =========================
+.opencode/
+AGENTS.md
+
+# =========================
+# Temporary / scratch files
+# =========================
+cookies.txt
+request.json
+env.json
+before-sync.log
+camunda-log.txt
+client-java.properties
+META-INF/
+
+# =========================
+# Postman / API test files
+# =========================
+*.postman_collection.json
+postman-submit-application.json
+
+# =========================
+# Java / Spring
+# =========================
+*.class
+*.jar
+*.war
+*.ear
+*.nar
+
+# =========================
+# Generated docs (keep source docs)
+# =========================
+architecture-assessment.pdf
+
+# =========================
+# Sample images (keep if needed)
+# =========================
+sample-driving-license.png
+sample-passport.png

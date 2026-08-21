@@ -1,0 +1,212 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: ethiopiaone-integration-service
+
+  autoconfigure:
+    # The custom CamundaClientConfig provides the ZeebeClient bean (basic auth,
+    # grpc+rest addresses). Exclude the Camunda Spring SDK's auto-configuration
+    # (which would otherwise also register a 'zeebeClient' bean -> overriding
+    # conflict since bean overriding is disabled by default).
+    exclude:
+      - io.camunda.zeebe.spring.client.configuration.CamundaAutoConfiguration
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:service_integration_db}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+      idle-timeout: 600000
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    open-in-view: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    validate-on-migrate: true
+
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    virtual-host: /
+    listener:
+      simple:
+        acknowledge-mode: auto
+        retry:
+          enabled: true
+          initial-interval: 2000ms
+          max-attempts: 3
+          multiplier: 2.0
+          max-interval: 10000ms
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 3000ms
+
+  cache:
+    type: redis
+    redis:
+      time-to-live: 300000  # 5 minutes (ms)
+      cache-null-values: false
+
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    username: ""
+    password: ""
+    properties:
+      mail:
+        smtp:
+          auth: false
+          starttls:
+            enable: false
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://${KEYCLOAK_HOST:localhost}:${KEYCLOAK_PORT:8080}/realms/ethiopia-one/protocol/openid-connect/certs
+          issuer-uri: http://${KEYCLOAK_EXTERNAL_HOST:localhost}:${KEYCLOAK_PORT:8080}/realms/ethiopia-one
+
+  task:
+    execution:
+      pool:
+        core-size: 5
+        max-size: 20
+        queue-capacity: 100
+      thread-name-prefix: eo-integration-async-
+
+  cloud:
+    openfeign:
+      circuitbreaker:
+        enabled: true
+      client:
+        config:
+          service-catalog:
+            url: http://${SERVICE_CATALOG_HOST:localhost}:${SERVICE_CATALOG_PORT:8081}
+            connect-timeout: 5000
+            read-timeout: 10000
+            logger-level: BASIC
+
+
+# ── MinIO Object Storage ──────────────────────────────────────────────────────
+minio:
+  endpoint:   http://${MINIO_HOST:localhost}:${MINIO_PORT:9000}
+  access-key: ${MINIO_ACCESS_KEY:minioadmin}
+  secret-key: ${MINIO_SECRET_KEY:minioadmin}
+  bucket:
+    citizen-docs: ${MINIO_BUCKET_CITIZEN_DOCS:citizen-docs}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://${EUREKA_HOST:discovery-server}:${EUREKA_PORT:8761}/eureka/
+    register-with-eureka: true
+    fetch-registry: true
+
+  instance:
+    prefer-ip-address: true
+    instance-id: ${spring.application.name}:${server.port}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,flyway,env
+  endpoint:
+    health:
+      show-details: always
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    oauth2-redirect-url: http://localhost:8084/swagger-ui/oauth2-redirect.html
+
+integration:
+  simulation:
+    default-mode: AUTO_APPROVE
+
+# ── JWT (local password authentication) ───────────────────────────────────────
+app:
+  jwt:
+    secret: ${JWT_SECRET:ZXRoaW9wYSdvbmUtc2VjcmV0LWtleS1mb3Itand0LXRva2VuLWdlbmVyYXRpb24tMjAyNg==}
+    expiration-hours: 24
+  email:
+    from: ${EMAIL_FROM:noreply@ethiopiaone.gov.et}
+    application-received-subject: "Application Received - EthiopiaOne ServiceFlow"
+    application-approved-subject: "Application Approved - EthiopiaOne ServiceFlow"
+    application-docs-rejected-subject: "Documents Not Accepted - EthiopiaOne ServiceFlow"
+    application-payment-rejected-subject: "Payment Not Verified - EthiopiaOne ServiceFlow"
+    application-final-rejected-subject: "Application Rejected - EthiopiaOne ServiceFlow"
+    task-assignment-subject: "New Task Pending - EthiopiaOne ServiceFlow"
+
+
+# ── Workflow orchestration ────────────────────────────────────────────────────
+# Maps citizen services to Camunda BPMN processes, and BPMN user task
+# element IDs to the internal WorkflowAction they drive.
+ethiopiaone:
+  workflow:
+    auto-deploy-enabled: ${ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_ENABLED:false}
+    auto-deploy-resource: ${ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_RESOURCE:classpath:passport-process-new.bpmn}
+    process-definitions:
+      - service-category: Immigration
+        bpmn-process-id: process-passport-application
+        resource: passport-process-new.bpmn
+    job-workers:
+      - job-type: send-email
+        max-jobs-active: 5
+    task-element-ids:
+      Activity_1ackfqe: MARK_RECEIVED   # Receive Application
+      Activity_1272mt7: VERIFY_DOCUMENTS # Review Documents
+      Activity_0pay001: PAYMENT_CONFIRMED # Verify Payment
+      Activity_0l9am06: APPROVE          # Approve Application
+    task-names:
+      Activity_1ackfqe: Receive Application
+      Activity_1272mt7: Review Documents
+      Activity_0pay001: Verify Payment
+      Activity_0l9am06: Approve Application
+    task-roles:
+      Activity_1ackfqe: RECEPTIONIST
+      Activity_1272mt7: REVIEWER
+      Activity_0pay001: PAYMENT_OFFICER
+      Activity_0l9am06: SUPERVISOR
+    # user-workflow-roles is now DB-backed (user_workflow_roles table via V19).
+    # YAML fallback kept for emergency use — DB is primary source of truth.
+    user-workflow-roles:
+      admin: RECEPTIONIST,REVIEWER,PAYMENT_OFFICER,SUPERVISOR,SUPER_ADMIN
+      receptionist: RECEPTIONIST
+      reviewer: REVIEWER
+      payment: PAYMENT_OFFICER
+      supervisor: SUPERVISOR
+      citizen: CITIZEN
+
+
+logging:
+  level:
+    com.ethiopiaone.integration: DEBUG
+    org.springframework.security: INFO
+    org.springframework.amqp: INFO
+    org.flywaydb: INFO
+    feign: DEBUG

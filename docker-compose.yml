@@ -1,0 +1,233 @@
+services:
+
+  eth1-integration-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: eth1-integration-service
+    image: ethiopiaone/eth1-integration-service:latest
+    init: true
+    ports:
+      - "8084:8084"
+    env_file:
+      - .env
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+
+      # ───────── PostgreSQL ─────────
+      DB_HOST: ethiopia-one-postgres
+      DB_PORT: 5432
+      DB_NAME: service_integration_db
+      DB_USERNAME: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+
+      # ───────── RabbitMQ ─────────
+      RABBITMQ_HOST: ethiopia-one-rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+
+      # ───────── Redis ─────────
+      REDIS_HOST: ethiopia-one-redis
+      REDIS_PORT: 6379
+
+      # ───────── Keycloak ─────────
+      KEYCLOAK_HOST: keycloak
+      KEYCLOAK_PORT: 8080
+      KEYCLOAK_EXTERNAL_HOST: localhost
+
+      # ───────── Eureka ─────────
+      EUREKA_HOST: discovery-server
+      EUREKA_PORT: 8761
+
+      # ───────── Service Catalog ─────────
+      SERVICE_CATALOG_HOST: service-catalog
+      SERVICE_CATALOG_PORT: 8081
+
+      # ───────── MinIO ─────────
+      MINIO_HOST: minio
+      MINIO_PORT: 9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      MINIO_BUCKET: citizen-docs
+
+      # ───────── Mail (MailHog) ─────────
+      MAIL_HOST: mailhog
+      MAIL_PORT: 1025
+
+      # ───────── Camunda client ─────────
+
+      CAMUNDA_CLIENT_MODE: self-managed
+      CAMUNDA_CLIENT_AUTH_USERNAME: demo
+      CAMUNDA_CLIENT_AUTH_PASSWORD: demo
+      CAMUNDA_GRPC_HOST: camunda
+      CAMUNDA_GRPC_PORT: 26500
+      CAMUNDA_REST_HOST: camunda
+      CAMUNDA_REST_PORT: 8080
+
+      # ───────── Workflow auto-deploy ─────────
+      ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_ENABLED: "true"
+      ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_RESOURCE: "classpath:passport-process-new.bpmn"
+
+    depends_on:
+      minio:
+        condition: service_healthy
+      camunda:
+        condition: service_healthy
+      mailhog:
+        condition: service_healthy
+    networks:
+      - ethiopiaone-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8084/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  minio:
+    image: quay.io/minio/minio:latest
+    container_name: minio
+    command: server /data --console-address ":9001"
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    volumes:
+      - minio_data:/data
+    networks:
+      - ethiopiaone-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  minio-init:
+    image: quay.io/minio/mc:latest
+    container_name: minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    networks:
+      - ethiopiaone-network
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 minioadmin minioadmin &&
+      mc mb --ignore-existing local/citizen-docs &&
+      mc anonymous set download local/citizen-docs &&
+      echo '✅ MinIO bucket citizen-docs created';
+      "
+
+  # ───────── Camunda 8 (self-managed, unified image) ─────────
+  camunda:
+    image: camunda/camunda:8.6.0
+    container_name: camunda
+    ports:
+      - "26500:26500"   # Zeebe gRPC (used by the integration service client)
+      - "8082:8080"     # Camunda REST API / Operate / Tasklist (host 8080 kept for Keycloak)
+    environment:
+      # Run engine + REST API + Operate/Tasklist webapps.
+      # NOTE: the unified image auto-activates the 'auth' profile whenever operate/tasklist are
+      # present, which secures ALL paths including /v1/* (401 without credentials). There is NO
+      # "unprotectedApi" property in 8.6. Webapp login defaults are demo/demo; REST API calls need
+      # basic auth with the same webapp user.
+      SPRING_PROFILES_ACTIVE: broker,operate,tasklist
+      # Enable the Zeebe REST Query API (user-tasks search etc.), disabled by default
+      CAMUNDA_REST_QUERY_ENABLED: "true"
+      # No Identity/auth required for local dev (default is already 'none')
+      #ZEEBE_BROKER_GATEWAY_SECURITY_AUTHENTICATION_MODE: basic
+      CAMUNDA_TASKLIST_CSRFPREVENTIONENABLED: "false"
+      CAMUNDA_OPERATE_CSRFPREVENTIONENABLED: "false"
+      ZEEBE_GATEWAY_REST_ADDRESS: http://localhost:8080
+      CAMUNDA_TASKLIST_ZEEBE_RESTADDRESS: http://localhost:8080
+      # Point all Elasticsearch connections at the ES service (unified image defaults to localhost:9200)
+      CAMUNDA_DATABASE_URL: http://camunda-elasticsearch:9200
+      CAMUNDA_OPERATE_ELASTICSEARCH_URL: http://camunda-elasticsearch:9200
+      CAMUNDA_OPERATE_ZEEBEELASTICSEARCH_URL: http://camunda-elasticsearch:9200
+      CAMUNDA_TASKLIST_ELASTICSEARCH_URL: http://camunda-elasticsearch:9200
+      CAMUNDA_TASKLIST_ZEEBEELASTICSEARCH_URL: http://camunda-elasticsearch:9200
+      # ▼▼▼ NEW — explicit Tasklist demo user (replaces the old CAMUNDA_SECURITY_INITIALIZATION_* lines) ▼▼▼
+      CAMUNDA_TASKLIST_USERID: demo
+      CAMUNDA_TASKLIST_PASSWORD: demo
+      CAMUNDA_TASKLIST_DISPLAYNAME: Demo User
+      CAMUNDA_TASKLIST_ROLES_0: OWNER
+      # Legacy Elasticsearch exporter -> writes zeebe-record-* indices that Operate/Tasklist
+      # importers consume. IMPORTANT: broker config binds under 'zeebe.broker.*', so env vars must
+      # use the ZEEBE_BROKER_EXPORTERS_... prefix (CAMUNDA_ZEEBE_BROKER_... is never read).
+      ZEEBE_BROKER_EXPORTERS_ELASTICSEARCH_CLASSNAME: io.camunda.zeebe.exporter.ElasticsearchExporter
+      ZEEBE_BROKER_EXPORTERS_ELASTICSEARCH_ARGS_URL: http://camunda-elasticsearch:9200
+    # Persist Zeebe broker state (deployed processes, running instances) so it survives restarts.
+    # Before this was added, recreating the camunda container wiped raft-partition data while
+    # Elasticsearch kept old records -> assign/complete returned 404 "no such user task".
+    volumes:
+      - camunda_data:/usr/local/camunda/data
+    depends_on:
+      camunda-elasticsearch:
+        condition: service_healthy
+    networks:
+      - ethiopiaone-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 10s bash -c ':> /dev/tcp/127.0.0.1/9600' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 300s
+
+  camunda-elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.13.4
+    container_name: camunda-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - cluster.name=elasticsearch
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+    ports:
+      - "9201:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    networks:
+      - ethiopiaone-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9200/_cluster/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  # ───────── MailHog (dev SMTP capture) ─────────
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: mailhog
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # Web UI
+    networks:
+      - ethiopiaone-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8025 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+# ───────── Volumes ─────────
+volumes:
+  minio_data:
+  es_data:
+  camunda_data:
+
+# ───────── Networks ─────────
+networks:
+  ethiopiaone-network:
+    external: true
+    name: ethiopiaone-network

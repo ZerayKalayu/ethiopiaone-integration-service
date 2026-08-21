@@ -1,0 +1,13 @@
+### Submit citizen application
+POST http://localhost:8084/api/v1/citizen-applications
+Content-Type: application/json
+
+### {...}---
+
+### Get application status
+GET http://localhost:8084/api/v1/citizen-applications/status/APP-2026-347342
+
+---
+
+### Search applications
+GET http://localhost:8084/api/v1/citizen-applications/search?email=abebe@test.com

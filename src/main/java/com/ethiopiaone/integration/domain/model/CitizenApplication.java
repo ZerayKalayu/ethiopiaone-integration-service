@@ -1,0 +1,256 @@
+// domain/model/CitizenApplication.java
+package com.ethiopiaone.integration.domain.model;
+
+import com.ethiopiaone.integration.domain.enums.ApplicationStatus;
+import com.ethiopiaone.integration.domain.enums.WorkflowOutcome;
+import com.ethiopiaone.integration.domain.enums.WorkflowStep;
+import lombok.*;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+@Getter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class CitizenApplication {
+
+    private UUID id;   // <-- add this
+    private UUID serviceId;
+    private String serviceName;
+    private String serviceCategory;
+    private ApplicantInfo applicantInfo;
+    private Map<String, Object> serviceFormData;
+    private List<UploadedDocumentRef> uploadedDocuments;
+    private UUID applicationId;
+    private String applicationNumber;
+    private ApplicationStatus applicationStatus;
+    private WorkflowStep currentWorkflowStep;
+    private WorkflowOutcome currentWorkflowOutcome;
+    private String assignedAgency;
+    private String assignedRole;
+    private String assignedOfficer;
+    private String reviewComment;
+    private LocalDateTime submittedAt;
+    private LocalDateTime updatedAt;
+
+    // ── Camunda workflow correlation ───────────────────────────────────────
+    private UUID workflowDefinitionId;
+    private UUID workflowInstanceId;
+    private UUID currentWorkflowTaskId;
+    private Long processDefinitionKey;
+    private Long processInstanceKey;
+    private Long currentUserTaskKey;
+    private String bpmnProcessId;
+
+    /**
+     * Links this application to its running workflow instance and the
+     * currently open user task (if any).
+     */
+    public void linkWorkflow(
+            UUID workflowDefinitionId,
+            UUID workflowInstanceId,
+            Long processDefinitionKey,
+            Long processInstanceKey,
+            String bpmnProcessId,
+            UUID currentWorkflowTaskId,
+            Long currentUserTaskKey
+    ) {
+        this.workflowDefinitionId = workflowDefinitionId;
+        this.workflowInstanceId = workflowInstanceId;
+        this.processDefinitionKey = processDefinitionKey;
+        this.processInstanceKey = processInstanceKey;
+        this.bpmnProcessId = bpmnProcessId;
+        this.currentWorkflowTaskId = currentWorkflowTaskId;
+        this.currentUserTaskKey = currentUserTaskKey;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    public void updateCurrentTask(UUID workflowTaskId, Long userTaskKey) {
+        this.currentWorkflowTaskId = workflowTaskId;
+        this.currentUserTaskKey = userTaskKey;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    public static CitizenApplication create(
+            UUID serviceId,
+            String serviceName,
+            UUID applicationId,
+            String serviceCategory,
+            ApplicantInfo applicantInfo,
+            Map<String, Object> serviceFormData,
+            List<UploadedDocumentRef> uploadedDocuments
+    ) {
+        return CitizenApplication.builder()
+                .serviceId(serviceId)
+                .serviceName(serviceName)
+                .applicationId(applicationId)
+                .serviceCategory(serviceCategory)
+                .applicantInfo(applicantInfo)
+                .serviceFormData(serviceFormData)
+                .uploadedDocuments(uploadedDocuments)
+                .applicationNumber(generateApplicationNumber())
+                // Initial business applicationStatus
+                .applicationStatus(ApplicationStatus.RECEIVED)
+                // Initial workflow
+                .currentWorkflowStep(WorkflowStep.SUBMISSION)
+                .currentWorkflowOutcome(WorkflowOutcome.STARTED)
+                // Initial assignment
+                .assignedAgency("Citizen Portal")
+                .assignedRole("Citizen")
+                .assignedOfficer(null)
+                .submittedAt(LocalDateTime.now())
+                .updatedAt(LocalDateTime.now())
+                .build();
+    }
+
+    public CitizenApplication updateStatus(
+            ApplicationStatus newStatus,
+            String reviewComment) {
+        return CitizenApplication.builder()
+                .id(this.id) // preserve ID
+                .serviceId(this.serviceId)
+                .applicationId(this.applicationId)
+                .serviceName(this.serviceName)
+                .serviceCategory(this.serviceCategory)
+                .applicantInfo(this.applicantInfo)
+                .serviceFormData(this.serviceFormData)
+                .uploadedDocuments(this.uploadedDocuments)
+                .applicationNumber(this.applicationNumber)
+                .applicationStatus(newStatus)
+                .reviewComment(reviewComment)
+                .submittedAt(this.submittedAt)
+                .updatedAt(LocalDateTime.now())
+                .workflowDefinitionId(this.workflowDefinitionId)
+                .workflowInstanceId(this.workflowInstanceId)
+                .currentWorkflowTaskId(this.currentWorkflowTaskId)
+                .processDefinitionKey(this.processDefinitionKey)
+                .processInstanceKey(this.processInstanceKey)
+                .currentUserTaskKey(this.currentUserTaskKey)
+                .bpmnProcessId(this.bpmnProcessId)
+                .build();
+    }
+
+    /**
+     * Advances the application to its next business state.
+     */
+    public CitizenApplication advanceWorkflow(
+
+            ApplicationStatus applicationStatus,
+
+            WorkflowStep workflowStep,
+            WorkflowOutcome workflowOutcome,
+
+            String assignedAgency,
+
+            String assignedRole,
+
+            String assignedOfficer,
+
+            String remarks
+    ) {
+
+        return this.builder()
+
+                .applicationStatus(applicationStatus)
+
+                .currentWorkflowStep(workflowStep)
+
+                .assignedAgency(assignedAgency)
+
+                .assignedRole(assignedRole)
+
+                .assignedOfficer(assignedOfficer)
+
+                .reviewComment(remarks)
+
+                .updatedAt(LocalDateTime.now())
+
+                .workflowDefinitionId(this.workflowDefinitionId)
+
+                .workflowInstanceId(this.workflowInstanceId)
+
+                .currentWorkflowTaskId(this.currentWorkflowTaskId)
+
+                .processDefinitionKey(this.processDefinitionKey)
+
+                .processInstanceKey(this.processInstanceKey)
+
+                .currentUserTaskKey(this.currentUserTaskKey)
+
+                .bpmnProcessId(this.bpmnProcessId)
+
+                .build();
+    }
+
+    /**
+     * Mutable version (if required by persistence).
+     */
+    public void advance(
+
+            ApplicationStatus applicationStatus,
+
+            WorkflowStep workflowStep,
+            WorkflowOutcome workflowOutcome,
+
+            String assignedAgency,
+
+            String assignedRole,
+
+            String assignedOfficer,
+
+            String remarks
+    ) {
+
+        this.applicationStatus = applicationStatus;
+
+        this.currentWorkflowStep = workflowStep;
+        this.currentWorkflowOutcome = workflowOutcome;
+
+        this.assignedAgency = assignedAgency;
+
+        this.assignedRole = assignedRole;
+
+        this.assignedOfficer = assignedOfficer;
+
+        this.reviewComment = remarks;
+
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    private static String generateApplicationNumber() {
+        int year = LocalDateTime.now().getYear();
+        String suffix = String.valueOf(System.currentTimeMillis())
+                .substring(7);
+        return "APP-" + year + "-" + suffix;
+    }
+
+    public void changeStatus(
+            ApplicationStatus newStatus,
+            WorkflowStep workflowStep,
+            WorkflowOutcome workflowOutcome,
+            String assignedAgency,
+            String assignedRole,
+            String assignedOfficer,
+            String reviewComment
+    ) {
+
+        this.applicationStatus = newStatus;
+
+        this.currentWorkflowStep = workflowStep;
+        this.currentWorkflowOutcome = workflowOutcome;
+
+        this.assignedAgency = assignedAgency;
+
+        this.assignedRole = assignedRole;
+
+        this.assignedOfficer = assignedOfficer;
+
+        this.reviewComment = reviewComment;
+
+        this.updatedAt = LocalDateTime.now();
+    }
+
+}

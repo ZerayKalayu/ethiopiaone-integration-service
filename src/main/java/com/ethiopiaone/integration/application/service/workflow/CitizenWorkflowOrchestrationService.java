@@ -1,0 +1,485 @@
+package com.ethiopiaone.integration.application.service.workflow;
+
+import com.ethiopiaone.integration.application.port.out.CitizenApplicationRepository;
+import com.ethiopiaone.integration.application.port.out.WorkflowDefinitionRepository;
+import com.ethiopiaone.integration.application.port.out.WorkflowEngine;
+import com.ethiopiaone.integration.application.port.out.WorkflowInstanceRepository;
+import com.ethiopiaone.integration.application.port.out.WorkflowTaskRepository;
+import com.ethiopiaone.integration.domain.enums.WorkflowInstanceStatus;
+import com.ethiopiaone.integration.domain.enums.WorkflowTaskState;
+import com.ethiopiaone.integration.domain.enums.WorkflowTaskState;
+import com.ethiopiaone.integration.domain.exception.CitizenApplicationNotFoundException;
+import com.ethiopiaone.integration.domain.exception.WorkflowDefinitionNotFoundException;
+import com.ethiopiaone.integration.domain.exception.WorkflowInstanceNotFoundException;
+import com.ethiopiaone.integration.domain.model.CitizenApplication;
+import com.ethiopiaone.integration.domain.model.EngineUserTask;
+import com.ethiopiaone.integration.domain.model.StartedWorkflowInstance;
+import com.ethiopiaone.integration.domain.model.WorkflowDefinition;
+import com.ethiopiaone.integration.domain.model.WorkflowInstance;
+import com.ethiopiaone.integration.domain.model.WorkflowTask;
+import com.ethiopiaone.integration.infrastructure.email.TaskNotificationService;
+import com.ethiopiaone.integration.infrastructure.web.dto.workflow.AllowedTransition;
+import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowProgressResponse;
+import com.ethiopiaone.integration.infrastructure.web.mapper.WorkflowWebMapper;
+import jakarta.transaction.Transactional;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Correlates citizen applications with running Camunda process instances
+ * and mirrors open engine user tasks into the local workflow_task table.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class CitizenWorkflowOrchestrationService {
+
+    private final WorkflowEngine workflowEngine;
+    private final WorkflowDefinitionRepository definitionRepository;
+    private final WorkflowInstanceRepository instanceRepository;
+    private final WorkflowTaskRepository taskRepository;
+    private final CitizenApplicationRepository citizenApplicationRepository;
+    private final WorkflowTransitionService transitionService;
+    private final WorkflowBindingService bindingService;
+    private final WorkflowProperties workflowProperties;
+    private final WorkflowWebMapper webMapper;
+    private final TaskNotificationService taskNotificationService;
+
+    /**
+     * Resolves the BPMN process for the application, starts a new process
+     * instance, persists the instance, mirrors open user tasks, and links
+     * everything back onto the application.
+     */
+    @Transactional
+    public CitizenApplication startWorkflowForApplication(CitizenApplication application) {
+        WorkflowDefinition definition = bindingService.resolveDefinition(application)
+                .orElse(null);
+
+        if (definition == null) {
+            log.warn("No workflow process for application {}; " +
+                            "application will be stored without a workflow instance",
+                    application.getApplicationNumber());
+            return application;
+        }
+
+        Map<String, Object> variables = buildProcessVariables(application);
+
+        StartedWorkflowInstance started = workflowEngine.startInstance(
+                definition.getBpmnProcessId(),
+                variables
+        );
+
+        WorkflowInstance instance = instanceRepository.save(
+                WorkflowInstance.builder()
+                        .processInstanceKey(started.processInstanceKey())
+                        .bpmnProcessId(started.bpmnProcessId())
+                        .processDefinitionKey(started.processDefinitionKey())
+                        .businessKey(application.getApplicationNumber())
+                        .correlationId(UUID.randomUUID())
+                        .citizenApplicationId(application.getId())
+                        .status(WorkflowInstanceStatus.ACTIVE)
+                        .variables(variables)
+                        .build()
+        );
+
+        List<WorkflowTask> openTasks = syncOpenTasks(instance);
+
+        WorkflowTask currentTask = openTasks.isEmpty() ? null : openTasks.get(0);
+
+        application.linkWorkflow(
+                definition.getId(),
+                instance.getId(),
+                instance.getProcessDefinitionKey(),
+                instance.getProcessInstanceKey(),
+                instance.getBpmnProcessId(),
+                currentTask != null ? currentTask.getId() : null,
+                currentTask != null ? currentTask.getUserTaskKey() : null
+        );
+
+        return citizenApplicationRepository.save(application);
+    }
+
+    /**
+     * Mirrors the engine's open user tasks for the given instance into the
+     * local workflow_task table (idempotent, keyed by userTaskKey).
+     */
+    @Transactional
+    public List<WorkflowTask> syncOpenTasks(WorkflowInstance instance) {
+        List<EngineUserTask> engineTasks =
+                workflowEngine.findOpenUserTasks(instance.getProcessInstanceKey());
+
+        for (EngineUserTask engineTask : engineTasks) {
+            Optional<WorkflowTask> tracked = taskRepository.findByUserTaskKey(engineTask.key());
+            WorkflowTaskState engineState = mapEngineState(engineTask.state());
+            if (tracked.isEmpty()) {
+                WorkflowTask savedTask = taskRepository.save(
+                        WorkflowTask.builder()
+                                .userTaskKey(engineTask.key())
+                                .processInstanceKey(engineTask.processInstanceKey())
+                                .elementId(engineTask.elementId())
+                                .taskName(workflowProperties.resolveTaskName(engineTask.elementId()))
+                                .businessKey(instance.getBusinessKey())
+                                .assignee(engineTask.assignee())
+                                .requiredRole(workflowProperties.resolveTaskRole(
+                                        engineTask.elementId(), engineTask.candidateGroups()))
+                                .state(engineState)
+                                .build()
+                );
+
+                if (savedTask.getAssignee() == null || savedTask.getAssignee().isBlank()) {
+                    taskNotificationService.notifyRoleAssigned(
+                            savedTask.getRequiredRole(),
+                            savedTask.getTaskName(),
+                            instance.getBusinessKey(),
+                            null
+                    );
+                }
+            } else if (engineTask.assignee() != null
+                    && !engineTask.assignee().equals(tracked.get().getAssignee())) {
+                WorkflowTask existing = tracked.get();
+                taskRepository.save(
+                        WorkflowTask.builder()
+                                .id(existing.getId())
+                                .userTaskKey(existing.getUserTaskKey())
+                                .processInstanceKey(existing.getProcessInstanceKey())
+                                .elementId(existing.getElementId())
+                                .taskName(existing.getTaskName())
+                                .businessKey(existing.getBusinessKey())
+                                .assignee(engineTask.assignee())
+                                .requiredRole(existing.getRequiredRole())
+                                .state(engineState)
+                                .createdAt(existing.getCreatedAt())
+                                .claimedAt(existing.getClaimedAt())
+                                .build()
+                );
+            }
+        }
+
+        return taskRepository.findOpenByProcessInstanceKey(instance.getProcessInstanceKey());
+    }
+
+    @Transactional
+    public List<WorkflowTask> syncOpenTasksForApplication(String applicationNumber) {
+        WorkflowInstance instance = instanceRepository.findByBusinessKey(applicationNumber)
+                .orElseThrow(() -> new WorkflowInstanceNotFoundException(applicationNumber));
+        return syncOpenTasks(instance);
+    }
+
+    /**
+     * Reconciles the local workflow_task mirror for one instance against the
+     * engine. Upserts tasks seen on the engine (any state), and completes
+     * locally open tasks that no longer exist on the engine. Self-heals the
+     * mirror even when tasks were acted on outside this service.
+     */
+    @Transactional
+    public List<WorkflowTask> reconcileInstance(WorkflowInstance instance) {
+        List<EngineUserTask> engineTasks =
+                workflowEngine.findAllUserTasks(instance.getProcessInstanceKey());
+
+        for (EngineUserTask engineTask : engineTasks) {
+            WorkflowTask tracked = taskRepository.findByUserTaskKey(engineTask.key()).orElse(null);
+            WorkflowTaskState engineState = mapEngineState(engineTask.state());
+            String taskName = workflowProperties.resolveTaskName(engineTask.elementId());
+
+            if (tracked == null) {
+                WorkflowTask newTask = taskRepository.save(WorkflowTask.builder()
+                        .userTaskKey(engineTask.key())
+                        .processInstanceKey(engineTask.processInstanceKey())
+                        .elementId(engineTask.elementId())
+                        .taskName(taskName)
+                        .businessKey(instance.getBusinessKey())
+                        .assignee(engineTask.assignee())
+                        .requiredRole(workflowProperties.resolveTaskRole(
+                                engineTask.elementId(), engineTask.candidateGroups()))
+                        .state(engineState)
+                        .completedAt(parseDate(engineTask.completionDate()))
+                        .build());
+
+                if (newTask.getAssignee() == null || newTask.getAssignee().isBlank()) {
+                    taskNotificationService.notifyRoleAssigned(
+                            newTask.getRequiredRole(),
+                            newTask.getTaskName(),
+                            instance.getBusinessKey(),
+                            null
+                    );
+                }
+                continue;
+            }
+
+            if (!tracked.getState().equals(engineState)
+                    || !java.util.Objects.equals(tracked.getAssignee(), engineTask.assignee())) {
+                taskRepository.save(copyWith(tracked)
+                        .assignee(engineTask.assignee())
+                        .state(engineState)
+                        .completedAt(parseDate(engineTask.completionDate()))
+                        .build());
+            }
+        }
+
+        List<WorkflowTask> localOpen = taskRepository.findOpenByProcessInstanceKey(
+                instance.getProcessInstanceKey());
+        for (WorkflowTask open : localOpen) {
+            boolean stillOnEngine = engineTasks.stream()
+                    .anyMatch(t -> t.key() == open.getUserTaskKey());
+            if (!stillOnEngine) {
+                taskRepository.save(copyWith(open)
+                        .state(WorkflowTaskState.COMPLETED)
+                        .completedAt(open.getCompletedAt() != null
+                                ? open.getCompletedAt()
+                                : LocalDateTime.now())
+                        .build());
+            }
+        }
+
+        if (!engineTasks.isEmpty() && instance.getStatus() == WorkflowInstanceStatus.COMPLETED) {
+            return reactivateInstance(instance);
+        }
+
+        if (!engineTasks.isEmpty()) {
+            completeInstanceIfFinished(instance);
+        } else if (hasMirroredTasks(instance)) {
+            completeInstanceIfFinished(instance);
+        }
+
+        refreshApplicationCurrentTaskPointer(instance);
+        return taskRepository.findOpenByProcessInstanceKey(instance.getProcessInstanceKey());
+    }
+
+    /**
+     * Keeps the citizen application's current task pointer aligned with the
+     * first open task of its workflow instance. Self-heals the case where the
+     * submit-time sync raced with the engine (no task was visible yet), so the
+     * pointer only gets corrected once the engine is reachable again.
+     */
+    private void refreshApplicationCurrentTaskPointer(WorkflowInstance instance) {
+        if (instance.getCitizenApplicationId() == null) {
+            return;
+        }
+
+        List<WorkflowTask> openTasks = taskRepository.findOpenByProcessInstanceKey(
+                instance.getProcessInstanceKey());
+        WorkflowTask current = openTasks.isEmpty() ? null : openTasks.get(0);
+        Long expectedKey = current != null ? current.getUserTaskKey() : null;
+
+        citizenApplicationRepository.findById(instance.getCitizenApplicationId())
+                .filter(application -> !java.util.Objects.equals(
+                        application.getCurrentUserTaskKey(), expectedKey))
+                .ifPresent(application -> {
+                    application.updateCurrentTask(
+                            current != null ? current.getId() : null,
+                            expectedKey
+                    );
+                    citizenApplicationRepository.save(application);
+                });
+    }
+
+    /**
+     * Re-activates an instance that was prematurely marked COMPLETED while the
+     * engine still reports open user tasks (e.g. the engine query returned
+     * empty for a brand-new instance due to indexing lag). Mirrors the open
+     * tasks and re-links the current task onto the citizen application.
+     */
+    @Transactional
+    public List<WorkflowTask> reactivateInstance(WorkflowInstance instance) {
+        List<WorkflowTask> openTasks = syncOpenTasks(instance);
+        if (openTasks.isEmpty()) {
+            return openTasks;
+        }
+
+        instanceRepository.save(WorkflowInstance.builder()
+                .id(instance.getId())
+                .processInstanceKey(instance.getProcessInstanceKey())
+                .bpmnProcessId(instance.getBpmnProcessId())
+                .processDefinitionKey(instance.getProcessDefinitionKey())
+                .businessKey(instance.getBusinessKey())
+                .correlationId(instance.getCorrelationId())
+                .citizenApplicationId(instance.getCitizenApplicationId())
+                .status(WorkflowInstanceStatus.ACTIVE)
+                .variables(instance.getVariables())
+                .startedAt(instance.getStartedAt())
+                .endedAt(null)
+                .build());
+
+        if (instance.getCitizenApplicationId() != null) {
+            citizenApplicationRepository.findById(instance.getCitizenApplicationId())
+                    .ifPresent(application -> {
+                        WorkflowTask current = openTasks.get(0);
+                        application.updateCurrentTask(current.getId(), current.getUserTaskKey());
+                        citizenApplicationRepository.save(application);
+                    });
+        }
+
+        return openTasks;
+    }
+
+    /**
+     * True when the local mirror has previously tracked at least one task for
+     * this instance. Used to distinguish "the process finished" from "the
+     * engine query returned nothing yet for a brand-new instance".
+     */
+    private boolean hasMirroredTasks(WorkflowInstance instance) {
+        return !taskRepository.findByBusinessKey(instance.getBusinessKey()).isEmpty();
+    }
+
+    private WorkflowTaskState mapEngineState(String engineState) {
+        if (engineState == null) {
+            return WorkflowTaskState.CREATED;
+        }
+        return switch (engineState.toUpperCase()) {
+            case "COMPLETED" -> WorkflowTaskState.COMPLETED;
+            case "ASSIGNED" -> WorkflowTaskState.ASSIGNED;
+            case "CANCELED" -> WorkflowTaskState.CANCELED;
+            default -> WorkflowTaskState.CREATED;
+        };
+    }
+
+    private LocalDateTime parseDate(String iso) {
+        if (iso == null || iso.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(iso);
+        } catch (java.time.format.DateTimeParseException ex) {
+            return null;
+        }
+    }
+
+    private WorkflowTask.WorkflowTaskBuilder copyWith(WorkflowTask task) {
+        return WorkflowTask.builder()
+                .id(task.getId())
+                .userTaskKey(task.getUserTaskKey())
+                .processInstanceKey(task.getProcessInstanceKey())
+                .elementId(task.getElementId())
+                .taskName(task.getTaskName())
+                .businessKey(task.getBusinessKey())
+                .assignee(task.getAssignee())
+                .requiredRole(task.getRequiredRole())
+                .state(task.getState())
+                .createdAt(task.getCreatedAt())
+                .claimedAt(task.getClaimedAt())
+                .completedAt(task.getCompletedAt());
+    }
+
+    /**
+     * Marks the instance as completed when it no longer has open tasks.
+     */
+    @Transactional
+    public WorkflowInstance completeInstanceIfFinished(WorkflowInstance instance) {
+        if (taskRepository.findOpenByProcessInstanceKey(instance.getProcessInstanceKey()).isEmpty()) {
+            WorkflowInstance updated = WorkflowInstance.builder()
+                    .id(instance.getId())
+                    .processInstanceKey(instance.getProcessInstanceKey())
+                    .bpmnProcessId(instance.getBpmnProcessId())
+                    .processDefinitionKey(instance.getProcessDefinitionKey())
+                    .businessKey(instance.getBusinessKey())
+                    .correlationId(instance.getCorrelationId())
+                    .citizenApplicationId(instance.getCitizenApplicationId())
+                    .status(WorkflowInstanceStatus.COMPLETED)
+                    .variables(instance.getVariables())
+                    .startedAt(instance.getStartedAt())
+                    .endedAt(LocalDateTime.now())
+                    .build();
+            return instanceRepository.save(updated);
+        }
+        return instance;
+    }
+
+    public WorkflowProgressResponse getWorkflowProgress(String applicationNumber) {
+        CitizenApplication application = citizenApplicationRepository
+                .findByApplicationNumber(applicationNumber)
+                .orElseThrow(() -> new CitizenApplicationNotFoundException(applicationNumber));
+
+        WorkflowDefinition definition = resolveDefinition(application);
+        WorkflowInstance instance = resolveInstance(application);
+        List<WorkflowTask> tasks = taskRepository.findByBusinessKey(applicationNumber);
+        List<AllowedTransition> transitions =
+                transitionService.getAllowedTransitions(
+                        application.getApplicationStatus(),
+                        application.getCurrentWorkflowStep()
+                );
+
+        return new WorkflowProgressResponse(
+                application.getApplicationNumber(),
+                application.getApplicationStatus(),
+                application.getCurrentWorkflowStep(),
+                application.getCurrentWorkflowOutcome(),
+                definition != null ? webMapper.toDefinitionResponse(definition) : null,
+                instance != null ? webMapper.toInstanceResponse(instance) : null,
+                webMapper.toTaskResponses(tasks),
+                transitions
+        );
+    }
+
+    private WorkflowDefinition resolveDefinition(CitizenApplication application) {
+        if (application.getWorkflowDefinitionId() != null) {
+            Optional<WorkflowDefinition> byId = definitionRepository
+                    .findById(application.getWorkflowDefinitionId());
+            if (byId.isPresent()) {
+                return byId.get();
+            }
+        }
+        return bindingService.resolveDefinition(application).orElse(null);
+    }
+
+    private WorkflowInstance resolveInstance(CitizenApplication application) {
+        if (application.getProcessInstanceKey() != null) {
+            Optional<WorkflowInstance> byKey = instanceRepository
+                    .findByProcessInstanceKey(application.getProcessInstanceKey());
+            if (byKey.isPresent()) {
+                return byKey.get();
+            }
+        }
+        if (application.getId() != null) {
+            Optional<WorkflowInstance> byApp = instanceRepository
+                    .findByCitizenApplicationId(application.getId());
+            if (byApp.isPresent()) {
+                return byApp.get();
+            }
+        }
+        return null;
+    }
+
+    private Map<String, Object> buildProcessVariables(CitizenApplication application) {
+        Map<String, Object> variables = new HashMap<>();
+        variables.put("applicationNumber", application.getApplicationNumber());
+        variables.put("applicationId", application.getApplicationId() != null
+                ? application.getApplicationId().toString() : null);
+        variables.put("serviceName", application.getServiceName());
+        variables.put("serviceCategory", application.getServiceCategory());
+        variables.put("submittedAt", application.getSubmittedAt() != null
+                ? application.getSubmittedAt().toString() : null);
+
+        if (application.getApplicantInfo() != null) {
+            variables.put("fullName", application.getApplicantInfo().fullName());
+            variables.put("email", application.getApplicantInfo().email());
+            variables.put("phoneNumber", application.getApplicantInfo().phoneNumber());
+        }
+
+        if (application.getServiceFormData() != null) {
+            variables.put("formData", new ArrayList<>(List.of(application.getServiceFormData())));
+        }
+
+        return variables;
+    }
+
+    /**
+     * Extracts the first candidate group from the engine task's candidateGroups list.
+     * In Camunda 8, candidateGroups is set via the BPMN assignmentDefinition
+     * and represents the role required to claim this task.
+     */
+    private String extractCandidateGroup(List<String> candidateGroups) {
+        if (candidateGroups == null || candidateGroups.isEmpty()) {
+            return null;
+        }
+        return candidateGroups.get(0);
+    }
+}
