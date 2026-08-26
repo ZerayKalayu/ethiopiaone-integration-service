@@ -12,11 +12,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Periodically reconciles the local workflow_task mirror against the engine
- * for every ACTIVE instance (plus COMPLETED instances, so instances that were
- * prematurely marked COMPLETED can self-heal), so tasks acted on outside this
- * service (e.g. via Camunda's Tasklist or Postman) are reflected in
- * PostgreSQL. The Zeebe 8.6 client has no user-task event stream, so polling
- * the query API is the self-healing mechanism here.
+ * for every ACTIVE instance so tasks acted on outside this service (e.g. via
+ * Camunda's Tasklist or Postman) are reflected in PostgreSQL.
  */
 @Slf4j
 @Component
@@ -27,22 +24,29 @@ public class WorkflowTaskReconciliationScheduler {
     private final CitizenWorkflowOrchestrationService orchestrationService;
     private final WorkflowProperties workflowProperties;
 
-    @Scheduled(fixedDelayString = "${ethiopiaone.workflow.task-sync-interval-ms:15000}")
+    @Scheduled(fixedDelayString = "${ethiopiaone.workflow.task-sync-interval-ms:30000}")
     public void reconcileActiveInstances() {
         if (!workflowProperties.isTaskSyncEnabled()) {
             return;
         }
 
-        instanceRepository.findAll().stream()
-                .filter(i -> i.getStatus() == WorkflowInstanceStatus.ACTIVE
-                        || i.getStatus() == WorkflowInstanceStatus.COMPLETED)
-                .forEach(instance -> {
-                    try {
-                        orchestrationService.reconcileInstance(instance);
-                    } catch (RuntimeException ex) {
-                        log.warn("Reconciliation failed for processInstanceKey={}: {}",
-                                instance.getProcessInstanceKey(), ex.getMessage());
-                    }
-                });
+        var instances = instanceRepository.findAll().stream()
+                .filter(i -> i.getStatus() == WorkflowInstanceStatus.ACTIVE)
+                .toList();
+
+        if (instances.isEmpty()) {
+            return;
+        }
+
+        log.debug("Reconciling {} active instances", instances.size());
+
+        for (WorkflowInstance instance : instances) {
+            try {
+                orchestrationService.reconcileInstance(instance);
+            } catch (RuntimeException ex) {
+                log.warn("Reconciliation failed for processInstanceKey={}: {}",
+                        instance.getProcessInstanceKey(), ex.getMessage());
+            }
+        }
     }
 }

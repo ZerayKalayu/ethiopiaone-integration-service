@@ -2,14 +2,12 @@
 package com.ethiopiaone.integration.infrastructure.storage;
 
 import io.minio.*;
-import io.minio.http.Method;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
-import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Service
@@ -19,7 +17,7 @@ public class MinioStorageService {
     private final MinioClient minioClient;
     private final MinioProperties properties;
 
-    // ── Upload a file ──────────────────────────────────────────────────────────
+    // ── Upload from InputStream ────────────────────────────────────────────────
 
     public String uploadFile(
             String objectName,
@@ -30,10 +28,8 @@ public class MinioStorageService {
         String bucket = properties.getCitizenDocsBucket();
 
         try {
-            // Ensure bucket exists
             ensureBucketExists(bucket);
 
-            // Upload
             minioClient.putObject(
                     PutObjectArgs.builder()
                             .bucket(bucket)
@@ -55,20 +51,17 @@ public class MinioStorageService {
         }
     }
 
-    // ── Upload MultipartFile (from HTTP request) ───────────────────────────────
+    // ── Upload MultipartFile (generates objectName = UUID-filename) ────────────
 
     public String uploadMultipartFile(
             String applicationId,
             MultipartFile file
     ) {
-
-        // Object path: applications/{applicationNumber}/{filename}
         String objectName =
                 "applications/"
                         + applicationId
                         + "-"
                         + file.getOriginalFilename();
-
 
         try {
             return uploadFile(
@@ -77,43 +70,15 @@ public class MinioStorageService {
                     file.getSize(),
                     file.getContentType()
             );
-
         } catch (Exception ex) {
             throw new RuntimeException(
-                    "Failed to upload: "
-                            + file.getOriginalFilename(),
+                    "Failed to upload: " + file.getOriginalFilename(),
                     ex
             );
         }
     }
 
-    // ── Generate pre-signed download URL (expires in 1 hour) ─────────────────
-
-    public String generateDownloadUrl(String objectName) {
-        String bucket = properties.getCitizenDocsBucket();
-
-        try {
-            String url = minioClient.getPresignedObjectUrl(
-                    GetPresignedObjectUrlArgs.builder()
-                            .method(Method.GET)
-                            .bucket(bucket)
-                            .object(objectName)
-                            .expiry(1, TimeUnit.HOURS)
-                            .build()
-            );
-
-            log.debug("Pre-signed URL generated for: {}", objectName);
-            return url;
-
-        } catch (Exception ex) {
-            log.error("Failed to generate download URL for: {} error={}",
-                    objectName, ex.getMessage());
-            throw new RuntimeException(
-                    "Failed to generate download URL: " + objectName, ex);
-        }
-    }
-
-    // ── Download a file ────────────────────────────────────────────────────────
+    // ── Download a file (streaming) ────────────────────────────────────────────
 
     public InputStream downloadFile(String objectName) {
         String bucket = properties.getCitizenDocsBucket();

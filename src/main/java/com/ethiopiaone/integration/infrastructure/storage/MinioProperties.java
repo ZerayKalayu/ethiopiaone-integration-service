@@ -25,29 +25,3 @@ public class MinioProperties {
                 : "citizen-docs";
     }
 }
-
-
-
-/*
-package com.ethiopiaone.integration.infrastructure.storage;
-
-import lombok.*;
-import org.springframework.boot.context.properties.ConfigurationProperties;
-
-
-
-@ConfigurationProperties(prefix = "minio")
-@Getter
-@Setter
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
-public class MinioProperties {
-
-    private String endpoint;
-    private String accessKey;
-    private String secretKey;
-    private String bucketName;
-    private boolean secure;
-
-}*/

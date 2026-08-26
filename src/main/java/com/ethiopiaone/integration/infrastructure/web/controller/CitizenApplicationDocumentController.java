@@ -1,4 +1,116 @@
+// infrastructure/web/controller/CitizenApplicationDocumentController.java
 package com.ethiopiaone.integration.infrastructure.web.controller;
 
+import com.ethiopiaone.integration.application.port.out.CitizenApplicationRepository;
+import com.ethiopiaone.integration.application.service.ManageDocumentService;
+import com.ethiopiaone.integration.domain.model.CitizenApplication;
+import com.ethiopiaone.integration.domain.model.UploadedDocument;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
+import java.util.UUID;
+
+@Slf4j
+@RestController
+@RequestMapping("/api/v1/documents")
+@RequiredArgsConstructor
 public class CitizenApplicationDocumentController {
+
+    private final ManageDocumentService manageDocumentService;
+    private final CitizenApplicationRepository citizenApplicationRepository;
+
+    // ── Upload ─────────────────────────────────────────────────────────────────
+
+    @PostMapping("/upload")
+    public ResponseEntity<UploadedDocument> upload(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam UUID applicationId
+    ) {
+        UploadedDocument document =
+                manageDocumentService.uploadDocument(file, applicationId);
+
+        return ResponseEntity.ok(document);
+    }
+
+    // ── Get metadata by document ID ────────────────────────────────────────────
+
+    @GetMapping("/{id}")
+    public ResponseEntity<UploadedDocument> get(
+            @PathVariable UUID id
+    ) {
+        UploadedDocument document = manageDocumentService.get(id);
+        return ResponseEntity.ok(document);
+    }
+
+    // ── List all documents for an application (by UUID) ────────────────────────
+
+    @GetMapping("/application/{applicationId}")
+    public ResponseEntity<List<UploadedDocument>> listByApplication(
+            @PathVariable UUID applicationId
+    ) {
+        List<UploadedDocument> documents =
+                manageDocumentService.getByApplication(applicationId);
+        return ResponseEntity.ok(documents);
+    }
+
+    // ── List all documents by application number (APP-xxxx-xxxxxx) ─────────────
+
+    @GetMapping("/by-application-number/{applicationNumber}")
+    public ResponseEntity<List<UploadedDocument>> listByApplicationNumber(
+            @PathVariable String applicationNumber
+    ) {
+        CitizenApplication app =
+                citizenApplicationRepository
+                        .findByApplicationNumber(applicationNumber)
+                        .orElse(null);
+
+        if (app == null) {
+            return ResponseEntity.ok(List.of());
+        }
+
+        List<UploadedDocument> documents =
+                manageDocumentService.getByApplication(app.getApplicationId());
+        return ResponseEntity.ok(documents);
+    }
+
+    // ── Download (streaming) ───────────────────────────────────────────────────
+
+    @GetMapping("/{id}/download")
+    public ResponseEntity<InputStreamResource> download(
+            @PathVariable UUID id
+    ) {
+        UploadedDocument document = manageDocumentService.get(id);
+
+        InputStreamResource resource =
+                new InputStreamResource(manageDocumentService.download(id));
+
+        return ResponseEntity.ok()
+                .header(
+                        HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\""
+                                + document.originalFilename() + "\""
+                )
+                .contentType(
+                        MediaType.parseMediaType(document.contentType())
+                )
+                .contentLength(document.size())
+                .body(resource);
+    }
+
+    // ── Delete document only ───────────────────────────────────────────────────
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(
+            @PathVariable UUID id
+    ) {
+        manageDocumentService.delete(id);
+        return ResponseEntity.noContent().build();
+    }
 }

@@ -1,150 +1,103 @@
 package com.ethiopiaone.integration.application.service;
 
-import com.ethiopiaone.integration.application.port.out.CitizenApplicationRepository;
-import com.ethiopiaone.integration.domain.model.CitizenApplication;
-import com.ethiopiaone.integration.domain.model.UploadedDocumentRef;
+import com.ethiopiaone.integration.application.port.out.UploadedDocumentRepository;
+import com.ethiopiaone.integration.domain.model.UploadedDocument;
+import com.ethiopiaone.integration.infrastructure.storage.MinioProperties;
 import com.ethiopiaone.integration.infrastructure.storage.MinioStorageService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
-import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ManageDocumentService {
 
     private final MinioStorageService minioService;
-    private final CitizenApplicationRepository repository;
+    private final UploadedDocumentRepository documentRepository;
+    private final MinioProperties minioProperties;
 
-    // Upload document + save metadata in CitizenApplication
-    public UploadedDocumentRef uploadDocument(
+    // ── Upload ─────────────────────────────────────────────────────────────────
+
+    public UploadedDocument uploadDocument(
             MultipartFile file,
-            CitizenApplication application
+            UUID applicationId
     ) {
-
-        // Upload to MinIO
         String objectName =
-                minioService.uploadMultipartFile(
-                        application.getApplicationId().toString(),
-                        file
-                );
+                UUID.randomUUID() + "-" + file.getOriginalFilename();
 
-        // Generate pre-signed download URL
-        String downloadUrl =
-                minioService.generateDownloadUrl(objectName);
+        try {
+            minioService.uploadFile(
+                    objectName,
+                    file.getInputStream(),
+                    file.getSize(),
+                    file.getContentType()
+            );
+        } catch (Exception ex) {
+            throw new RuntimeException(
+                    "Failed to upload: " + file.getOriginalFilename(), ex);
+        }
 
-        UploadedDocumentRef document =
-                new UploadedDocumentRef(
-                        UUID.randomUUID(),
+        String bucket = minioProperties.getCitizenDocsBucket();
+        String storageUrl =
+                minioProperties.getEndpoint()
+                        + "/" + bucket + "/" + objectName;
+
+        UploadedDocument document =
+                UploadedDocument.create(
+                        applicationId,
                         file.getOriginalFilename(),
                         file.getContentType(),
                         file.getSize(),
-                        downloadUrl
+                        bucket,
+                        objectName,
+                        storageUrl
                 );
 
-        List<UploadedDocumentRef> documents =
-                new ArrayList<>();
+        UploadedDocument saved = documentRepository.save(document);
 
-        if (application.getUploadedDocuments() != null) {
-            documents.addAll(application.getUploadedDocuments());
-        }
+        log.info("Document uploaded: id={} applicationId={} filename={}",
+                saved.id(), applicationId, saved.originalFilename());
 
-        documents.add(document);
-
-        CitizenApplication updated =
-                CitizenApplication.builder()
-                        .id(application.getId())
-                        .serviceId(application.getServiceId())
-                        .serviceName(application.getServiceName())
-                        .serviceCategory(application.getServiceCategory())
-                        .applicantInfo(application.getApplicantInfo())
-                        .serviceFormData(application.getServiceFormData())
-                        .uploadedDocuments(documents)
-                        .applicationId(application.getApplicationId())
-                        .applicationNumber(application.getApplicationNumber())
-                        .applicationStatus(application.getApplicationStatus())
-                        .reviewComment(application.getReviewComment())
-                        .submittedAt(application.getSubmittedAt())
-                        .updatedAt(LocalDateTime.now())
-                        .build();
-
-        repository.save(updated);
-
-        return document;
-    }
-    // Get single document metadata
-    public UploadedDocumentRef get(UUID applicationId) {
-
-        CitizenApplication application =
-                repository.findByApplicationId(applicationId)
-                        .orElseThrow();
-
-        return application.getUploadedDocuments()
-                .getFirst();      // or get(0)
+        return saved;
     }
 
-    // List all documents for an application
-    public List<UploadedDocumentRef> getByApplication(
-            UUID applicationId
-    ) {
+    // ── Get by document ID ─────────────────────────────────────────────────────
 
-        CitizenApplication application =
-                repository.findByApplicationId(applicationId)
-                        .orElseThrow();
-
-        return application.getUploadedDocuments();
+    public UploadedDocument get(UUID id) {
+        return documentRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException(
+                        "Document not found: " + id));
     }
 
-    // Download file from MinIO
-    public InputStream download(UUID applicationId) {
+    // ── List all documents for an application ──────────────────────────────────
 
-        UploadedDocumentRef document =
-                get(applicationId);
-
-        return minioService.downloadFile(
-                extractObjectName(document.storageUrl())
-        );
+    public List<UploadedDocument> getByApplication(UUID applicationId) {
+        return documentRepository.findByApplicationId(applicationId);
     }
 
-    // Delete file from MinIO + remove metadata
-    public void delete(UUID applicationId) {
+    // ── Download (streaming) ───────────────────────────────────────────────────
 
-        CitizenApplication application =
-                repository.findByApplicationId(applicationId)
-                        .orElseThrow();
-
-        UploadedDocumentRef document =
-                get(applicationId);
-
-        minioService.deleteFile(
-                extractObjectName(document.storageUrl())
-        );
-
-        repository.delete(application);
+    public InputStream download(UUID id) {
+        UploadedDocument document = get(id);
+        return minioService.downloadFile(document.objectName());
     }
 
-    // Helper: extract MinIO object name from presigned URL
-    private String extractObjectName(String storageUrl) {
+    // ── Delete document only (NOT the application) ─────────────────────────────
 
-        // Example:
-        // http://minio:9000/citizen-docs/applications/4444-file.pdf?X-Amz...
+    public void delete(UUID id) {
+        UploadedDocument document = get(id);
 
-        //String withoutQuery = storageUrl.split("\\\\?")[0];
-        String withoutQuery = storageUrl.split("\\?")[0];
+        minioService.deleteFile(document.objectName());
 
-        String bucket = "/" + "citizen-docs" + "/";
+        documentRepository.deleteById(id);
 
-        int idx = withoutQuery.indexOf(bucket);
-
-        if (idx == -1) {
-            throw new RuntimeException("Invalid MinIO URL: " + storageUrl);
-        }
-
-        return withoutQuery.substring(idx + bucket.length());
+        log.info("Document deleted: id={} filename={}",
+                id, document.originalFilename());
     }
 }

@@ -41,13 +41,13 @@ spring:
         config:
           service-catalog:
             url: http://service-catalog:8081
-  # ── MinIO — Docker container name instead of localhost ────────────────────────
-  minio:
-    endpoint: http://minio:9000          # ← Docker service name
-    access-key: minioadmin
-    secret-key: minioadmin
-    bucket:
-      citizen-docs: citizen-docs
+# ── MinIO — Docker container name instead of localhost ────────────────────────
+minio:
+  endpoint: http://minio:9000
+  access-key: minioadmin
+  secret-key: minioadmin
+  bucket:
+    citizen-docs: citizen-docs
 
 eureka:
   client:

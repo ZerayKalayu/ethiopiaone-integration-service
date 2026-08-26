@@ -12,6 +12,7 @@ import com.ethiopiaone.integration.domain.enums.ApplicationStatus;
 import com.ethiopiaone.integration.domain.exception.ServiceRequestNotFoundException;
 import com.ethiopiaone.integration.domain.model.ApplicantInfo;
 import com.ethiopiaone.integration.domain.model.CitizenApplication;
+import com.ethiopiaone.integration.domain.model.UploadedDocument;
 import com.ethiopiaone.integration.domain.model.UploadedDocumentRef;
 import com.ethiopiaone.integration.infrastructure.web.dto.citizenapp.*;
 import com.ethiopiaone.integration.infrastructure.web.mapper.CitizenApplicationWebMapper;
@@ -191,17 +192,12 @@ public class CitizenApplicationController {
                 request
         );
 
+        UUID applicationId = request.applicationId();
+
+        manageDocumentService.uploadDocument(file, applicationId);
+
         CitizenApplication application =
-                mapper.toDomain(request);
-
-        UploadedDocumentRef document =
-                manageDocumentService.uploadDocument(
-                        file,
-                        application
-                );
-
-         application =
-                repository.findByApplicationId(request.applicationId())
+                repository.findByApplicationId(applicationId)
                         .orElseThrow();
 
         ApplicationResponse response =
@@ -217,15 +213,18 @@ public class CitizenApplicationController {
     }
 
     @GetMapping("/documents/{applicationId}")
-    public UploadedDocumentRef get(
+    public UploadedDocument getFirstDocument(
             @PathVariable UUID applicationId
     ) {
 
-        return manageDocumentService.get(applicationId);
+        List<UploadedDocument> docs =
+                manageDocumentService.getByApplication(applicationId);
+
+        return docs.isEmpty() ? null : docs.getFirst();
     }
 
     @GetMapping("/{applicationId}/documents")
-    public List<UploadedDocumentRef> listDocuments(
+    public List<UploadedDocument> listDocuments(
             @PathVariable UUID applicationId
     ) {
 
@@ -237,38 +236,42 @@ public class CitizenApplicationController {
             @PathVariable UUID applicationId
     ) {
 
-        UploadedDocumentRef document =
-                manageDocumentService.get(applicationId);
+        List<UploadedDocument> docs =
+                manageDocumentService.getByApplication(applicationId);
+
+        if (docs.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+
+        UploadedDocument document = docs.getFirst();
 
         InputStreamResource resource =
                 new InputStreamResource(
-                        manageDocumentService.download(applicationId)
+                        manageDocumentService.download(document.id())
                 );
 
         return ResponseEntity.ok()
                 .header(
                         HttpHeaders.CONTENT_DISPOSITION,
-                        "attachment; filename=\"" +
-                                document.originalFileName() +
-                                "\""
+                        "attachment; filename=\""
+                                + document.originalFilename() + "\""
                 )
                 .contentType(
                         MediaType.parseMediaType(
                                 document.contentType()
                         )
                 )
-                .contentLength(
-                        document.size()
-                )
+                .contentLength(document.size())
                 .body(resource);
     }
 
-    @DeleteMapping("/{applicationId}")
-    public ResponseEntity<Void> delete(
-            @PathVariable UUID applicationId
+    @DeleteMapping("/{applicationId}/documents/{documentId}")
+    public ResponseEntity<Void> deleteDocument(
+            @PathVariable UUID applicationId,
+            @PathVariable UUID documentId
     ) {
 
-        manageDocumentService.delete(applicationId);
+        manageDocumentService.delete(documentId);
 
         return ResponseEntity.noContent().build();
     }

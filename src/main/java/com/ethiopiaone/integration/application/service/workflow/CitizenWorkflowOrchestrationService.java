@@ -19,6 +19,7 @@ import com.ethiopiaone.integration.domain.model.WorkflowInstance;
 import com.ethiopiaone.integration.domain.model.WorkflowTask;
 import com.ethiopiaone.integration.infrastructure.email.TaskNotificationService;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.AllowedTransition;
+import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowDiagramResponse;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowProgressResponse;
 import com.ethiopiaone.integration.infrastructure.web.mapper.WorkflowWebMapper;
 import jakarta.transaction.Transactional;
@@ -416,6 +417,54 @@ public class CitizenWorkflowOrchestrationService {
                 instance != null ? webMapper.toInstanceResponse(instance) : null,
                 webMapper.toTaskResponses(tasks),
                 transitions
+        );
+    }
+
+    public WorkflowDiagramResponse getWorkflowDiagram(String applicationNumber) {
+        CitizenApplication application = citizenApplicationRepository
+                .findByApplicationNumber(applicationNumber)
+                .orElseThrow(() -> new CitizenApplicationNotFoundException(applicationNumber));
+
+        WorkflowDefinition definition = resolveDefinition(application);
+        WorkflowInstance instance = resolveInstance(application);
+
+        String bpmnXml = null;
+        String bpmnProcessId = null;
+        Long processInstanceKey = null;
+
+        if (definition != null) {
+            bpmnProcessId = definition.getBpmnProcessId();
+            try {
+                org.springframework.core.io.Resource resource =
+                        new org.springframework.core.io.ClassPathResource(definition.getResourceName());
+                bpmnXml = new String(resource.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                log.warn("Failed to load BPMN resource '{}': {}", definition.getResourceName(), e.getMessage());
+            }
+        }
+
+        List<WorkflowTask> tasks = instance != null
+                ? taskRepository.findByBusinessKey(applicationNumber)
+                : List.of();
+
+        List<WorkflowDiagramResponse.TaskState> taskStates = tasks.stream()
+                .map(t -> new WorkflowDiagramResponse.TaskState(
+                        t.getElementId(),
+                        t.getTaskName(),
+                        t.getState() != null ? t.getState().name() : "UNKNOWN",
+                        t.getAssignee()
+                ))
+                .toList();
+
+        if (instance != null) {
+            processInstanceKey = instance.getProcessInstanceKey();
+        }
+
+        return new WorkflowDiagramResponse(
+                bpmnXml,
+                bpmnProcessId,
+                processInstanceKey,
+                taskStates
         );
     }
 
