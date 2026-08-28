@@ -14,6 +14,12 @@ import org.springframework.stereotype.Component;
  * Periodically reconciles the local workflow_task mirror against the engine
  * for every ACTIVE instance so tasks acted on outside this service (e.g. via
  * Camunda's Tasklist or Postman) are reflected in PostgreSQL.
+ *
+ * COMPLETED instances are also reconciled so that instances that were
+ * prematurely marked COMPLETED while the engine still reports open user tasks
+ * (a completion/indexing race) can be re-activated and their remaining tasks
+ * mirrored. {@link CitizenWorkflowOrchestrationService#reconcileInstance}
+ * handles the re-activation when engine tasks are still present.
  */
 @Slf4j
 @Component
@@ -31,7 +37,8 @@ public class WorkflowTaskReconciliationScheduler {
         }
 
         var instances = instanceRepository.findAll().stream()
-                .filter(i -> i.getStatus() == WorkflowInstanceStatus.ACTIVE)
+                .filter(i -> i.getStatus() == WorkflowInstanceStatus.ACTIVE
+                        || i.getStatus() == WorkflowInstanceStatus.COMPLETED)
                 .toList();
 
         if (instances.isEmpty()) {

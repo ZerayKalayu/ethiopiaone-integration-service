@@ -32,6 +32,7 @@ public class WorkflowBindingService {
     private final WorkflowDefinitionRepository definitionRepository;
     private final WorkflowEngine workflowEngine;
     private final WorkflowProperties workflowProperties;
+    private final ProcessDefinitionMetadataService processDefinitionMetadataService;
 
     /**
      * Upserts a binding for every configured process definition. A configured
@@ -170,10 +171,24 @@ public class WorkflowBindingService {
         }
 
         try (var in = classPathResource.getInputStream()) {
+            byte[] bpmnBytes = in.readAllBytes();
+            String fileName = resource.substring(resource.lastIndexOf('/') + 1);
             DeployedWorkflowDefinition deployed =
-                    workflowEngine.deploy(in.readAllBytes(), resource.substring(resource.lastIndexOf('/') + 1));
-            return definitionRepository.findByProcessDefinitionKey(deployed.processDefinitionKey())
-                    .or(() -> Optional.ofNullable(persist(deployed)));
+                    workflowEngine.deploy(bpmnBytes, fileName);
+            WorkflowDefinition definition = definitionRepository.findByProcessDefinitionKey(deployed.processDefinitionKey())
+                    .or(() -> Optional.ofNullable(persist(deployed)))
+                    .orElse(null);
+            if (definition != null) {
+                processDefinitionMetadataService.register(
+                        bpmnBytes,
+                        deployed.bpmnProcessId(),
+                        deployed.processDefinitionKey(),
+                        deployed.version(),
+                        fileName,
+                        null
+                );
+            }
+            return Optional.ofNullable(definition);
         } catch (IOException ex) {
             log.warn("Could not auto-deploy BPMN resource '{}': {}", resource, ex.getMessage());
             return Optional.empty();

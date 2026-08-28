@@ -21,6 +21,7 @@ public class CitizenApplication {
     private UUID serviceId;
     private String serviceName;
     private String serviceCategory;
+    private String serviceType;
     private ApplicantInfo applicantInfo;
     private Map<String, Object> serviceFormData;
     private List<UploadedDocumentRef> uploadedDocuments;
@@ -79,6 +80,7 @@ public class CitizenApplication {
             String serviceName,
             UUID applicationId,
             String serviceCategory,
+            String serviceType,
             ApplicantInfo applicantInfo,
             Map<String, Object> serviceFormData,
             List<UploadedDocumentRef> uploadedDocuments
@@ -88,6 +90,7 @@ public class CitizenApplication {
                 .serviceName(serviceName)
                 .applicationId(applicationId)
                 .serviceCategory(serviceCategory)
+                .serviceType(serviceType)
                 .applicantInfo(applicantInfo)
                 .serviceFormData(serviceFormData)
                 .uploadedDocuments(uploadedDocuments)
@@ -115,6 +118,7 @@ public class CitizenApplication {
                 .applicationId(this.applicationId)
                 .serviceName(this.serviceName)
                 .serviceCategory(this.serviceCategory)
+                .serviceType(this.serviceType)
                 .applicantInfo(this.applicantInfo)
                 .serviceFormData(this.serviceFormData)
                 .uploadedDocuments(this.uploadedDocuments)
@@ -181,6 +185,24 @@ public class CitizenApplication {
                 .currentUserTaskKey(this.currentUserTaskKey)
 
                 .bpmnProcessId(this.bpmnProcessId)
+
+                .serviceId(this.serviceId)
+
+                .applicationId(this.applicationId)
+
+                .serviceName(this.serviceName)
+
+                .serviceCategory(this.serviceCategory)
+
+                .serviceType(this.serviceType)
+
+                .applicantInfo(this.applicantInfo)
+
+                .serviceFormData(this.serviceFormData)
+
+                .uploadedDocuments(this.uploadedDocuments)
+
+                .applicationNumber(this.applicationNumber)
 
                 .build();
     }

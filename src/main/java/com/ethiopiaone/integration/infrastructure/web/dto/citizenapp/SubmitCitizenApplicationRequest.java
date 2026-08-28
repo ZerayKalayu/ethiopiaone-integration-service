@@ -22,6 +22,8 @@ public record SubmitCitizenApplicationRequest(
         @NotBlank(message = "serviceCategory is required")
         String serviceCategory,
 
+        String serviceType,
+
         ApplicantInfoDto applicantInfo,
 
         Map<String, Object> serviceFormData,

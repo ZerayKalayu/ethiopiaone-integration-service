@@ -740,6 +740,7 @@ public class CitizenApplicationController {
                         request.serviceName(),
                         request.applicationId(),
                         request.serviceCategory(),
+                        request.serviceType(),
                         applicantInfo,
                         request.serviceFormData(),
                         uploadedDocuments

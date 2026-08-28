@@ -9,6 +9,8 @@ import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
+
 /**
  * Deploys the configured BPMN resource(s) to the workflow engine at startup.
  * Controlled by {@code ethiopiaone.workflow.auto-deploy-enabled}.
@@ -32,10 +34,26 @@ public class WorkflowAutoDeployRunner implements ApplicationRunner {
             return;
         }
 
-        Resource resource = resourceLoader.getResource(workflowProperties.getAutoDeployResource());
+        List<String> resources = resolveResources();
+        for (String resourceLocation : resources) {
+            deployWithRetry(resourceLocation);
+        }
+    }
+
+    private List<String> resolveResources() {
+        if (workflowProperties.getAutoDeployResources() != null
+                && !workflowProperties.getAutoDeployResources().isEmpty()) {
+            return workflowProperties.getAutoDeployResources();
+        }
+        // Backward compatibility: single-resource config.
+        return List.of(workflowProperties.getAutoDeployResource());
+    }
+
+    private void deployWithRetry(String resourceLocation) {
+        Resource resource = resourceLoader.getResource(resourceLocation);
         if (!resource.exists()) {
             throw new IllegalStateException(
-                    "Auto-deploy resource not found: " + workflowProperties.getAutoDeployResource());
+                    "Auto-deploy resource not found: " + resourceLocation);
         }
 
         Exception lastFailure = null;
@@ -43,7 +61,7 @@ public class WorkflowAutoDeployRunner implements ApplicationRunner {
             try (var in = resource.getInputStream()) {
                 String resourceName = resource.getFilename() != null
                         ? resource.getFilename()
-                        : workflowProperties.getAutoDeployResource();
+                        : resourceLocation;
                 WorkflowDefinition definition =
                         workflowEngineService.deploy(in.readAllBytes(), resourceName);
                 log.info("Auto-deployed process '{}' version {} (processDefinitionKey={})",
@@ -54,8 +72,8 @@ public class WorkflowAutoDeployRunner implements ApplicationRunner {
             } catch (Exception ex) {
                 lastFailure = ex;
                 if (attempt < MAX_ATTEMPTS) {
-                    log.warn("Workflow auto-deploy attempt {}/{} failed: {}. Retrying in {}ms",
-                            attempt, MAX_ATTEMPTS, ex.getMessage(), RETRY_DELAY_MS);
+                    log.warn("Workflow auto-deploy attempt {}/{} for '{}' failed: {}. Retrying in {}ms",
+                            attempt, MAX_ATTEMPTS, resourceLocation, ex.getMessage(), RETRY_DELAY_MS);
                     try {
                         Thread.sleep(RETRY_DELAY_MS);
                     } catch (InterruptedException ie) {

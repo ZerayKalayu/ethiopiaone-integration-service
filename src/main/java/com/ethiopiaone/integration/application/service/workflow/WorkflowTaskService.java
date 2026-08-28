@@ -95,13 +95,23 @@ public class WorkflowTaskService {
                 && !workflowProperties.isSuperAdmin(username)) {
             java.util.Set<String> userRoles = workflowProperties.getUserWorkflowRoles(username);
             tasks = tasks.stream()
-                    .filter(t -> t.getRequiredRole() == null
-                            || t.getRequiredRole().isBlank()
-                            || userRoles.contains(t.getRequiredRole()))
+                    .filter(t -> canActOnTask(t, userRoles))
                     .toList();
         }
 
         return webMapper.toWorklistResponses(tasks, applicationsByNumber);
+    }
+
+    private boolean canActOnTask(WorkflowTask task, java.util.Set<String> userRoles) {
+        java.util.List<String> any = task.getCandidateGroups() != null
+                ? task.getCandidateGroups()
+                : (task.getRequiredRole() != null
+                        ? java.util.List.of(task.getRequiredRole())
+                        : java.util.List.of());
+        if (any.isEmpty()) {
+            return true;
+        }
+        return any.stream().anyMatch(userRoles::contains);
     }
 
     public List<WorkflowTask> getOpenTasksForApplication(String applicationNumber) {
@@ -120,7 +130,7 @@ public class WorkflowTaskService {
     public WorkflowTask claimTask(long userTaskKey, String assignee, String changedBy) {
         WorkflowTask task = taskRepository.findByUserTaskKey(userTaskKey)
                 .orElseThrow(() -> new WorkflowTaskNotFoundException(userTaskKey));
-        enforceRole(changedBy != null ? changedBy : assignee, task.getRequiredRole());
+        enforceRole(task, changedBy != null ? changedBy : assignee);
         return claimTaskInternal(task, assignee);
     }
 
@@ -132,7 +142,7 @@ public class WorkflowTaskService {
                 ? changedBy
                 : task.getAssignee();
         if (actor != null && !actor.isBlank()) {
-            enforceRole(actor, task.getRequiredRole());
+            enforceRole(task, actor);
         }
         Map<String, Object> enriched = ensureGatewayVariables(task.getElementId(), variables);
         WorkflowTask completed = completeTaskInternal(task, enriched);
@@ -154,7 +164,7 @@ public class WorkflowTaskService {
             String changedBy
     ) {
         WorkflowTask task = findOpenTask(applicationNumber, elementId);
-        enforceRole(changedBy != null ? changedBy : assignee, task.getRequiredRole());
+        enforceRole(task, changedBy != null ? changedBy : assignee);
         return claimTaskInternal(task, assignee);
     }
 
@@ -168,7 +178,7 @@ public class WorkflowTaskService {
     ) {
         WorkflowTask task = findOpenTask(applicationNumber, elementId);
         if (changedBy != null && !changedBy.isBlank()) {
-            enforceRole(changedBy, task.getRequiredRole());
+            enforceRole(task, changedBy);
         }
         Map<String, Object> enriched = ensureGatewayVariables(elementId, variables);
         WorkflowTask completed = completeTaskInternal(task, enriched);
@@ -393,6 +403,7 @@ public class WorkflowTaskService {
                 .businessKey(task.getBusinessKey())
                 .assignee(task.getAssignee())
                 .requiredRole(task.getRequiredRole())
+                .candidateGroups(task.getCandidateGroups())
                 .state(task.getState())
                 .createdAt(task.getCreatedAt())
                 .claimedAt(task.getClaimedAt())
@@ -400,12 +411,23 @@ public class WorkflowTaskService {
     }
 
     /**
-     * Enforces that the caller holds the required role for the task.
-     * Throws {@link InsufficientWorkflowRoleException} if the check fails.
+     * Enforces that the caller holds a role allowed to act on the task.
+     * Considers the full candidate group set when present, otherwise the
+     * single required role. Throws {@link InsufficientWorkflowRoleException}
+     * if the check fails.
      */
-    private void enforceRole(String username, String requiredRole) {
-        if (!workflowProperties.canUserActOnTask(username, requiredRole)) {
-            throw new InsufficientWorkflowRoleException(username, requiredRole);
+    private void enforceRole(WorkflowTask task, String username) {
+        if (username == null || username.isBlank()) {
+            return;
+        }
+        java.util.Collection<String> candidates = task.getCandidateGroups() != null
+                ? task.getCandidateGroups()
+                : (task.getRequiredRole() != null
+                        ? java.util.List.of(task.getRequiredRole())
+                        : java.util.List.of());
+        if (!workflowProperties.canUserActOnTask(username, candidates)) {
+            String label = candidates.isEmpty() ? "none" : String.join(",", candidates);
+            throw new InsufficientWorkflowRoleException(username, label);
         }
     }
 

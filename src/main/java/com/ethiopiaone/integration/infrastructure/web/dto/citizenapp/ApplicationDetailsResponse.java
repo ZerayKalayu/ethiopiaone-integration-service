@@ -17,6 +17,7 @@ public record ApplicationDetailsResponse(
         UUID serviceId,
         String serviceName,
         String serviceCategory,
+        String serviceType,
 
         ApplicantInfoResponse applicant,
 

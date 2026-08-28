@@ -122,6 +122,10 @@ public class CitizenWorkflowOrchestrationService {
             Optional<WorkflowTask> tracked = taskRepository.findByUserTaskKey(engineTask.key());
             WorkflowTaskState engineState = mapEngineState(engineTask.state());
             if (tracked.isEmpty()) {
+                java.util.List<String> candidateGroups =
+                        engineTask.candidateGroups() != null
+                                ? engineTask.candidateGroups()
+                                : java.util.List.of();
                 WorkflowTask savedTask = taskRepository.save(
                         WorkflowTask.builder()
                                 .userTaskKey(engineTask.key())
@@ -130,8 +134,9 @@ public class CitizenWorkflowOrchestrationService {
                                 .taskName(workflowProperties.resolveTaskName(engineTask.elementId()))
                                 .businessKey(instance.getBusinessKey())
                                 .assignee(engineTask.assignee())
+                                .candidateGroups(candidateGroups)
                                 .requiredRole(workflowProperties.resolveTaskRole(
-                                        engineTask.elementId(), engineTask.candidateGroups()))
+                                        engineTask.elementId(), candidateGroups))
                                 .state(engineState)
                                 .build()
                 );
@@ -156,6 +161,7 @@ public class CitizenWorkflowOrchestrationService {
                                 .taskName(existing.getTaskName())
                                 .businessKey(existing.getBusinessKey())
                                 .assignee(engineTask.assignee())
+                                .candidateGroups(existing.getCandidateGroups())
                                 .requiredRole(existing.getRequiredRole())
                                 .state(engineState)
                                 .createdAt(existing.getCreatedAt())
@@ -192,6 +198,9 @@ public class CitizenWorkflowOrchestrationService {
             String taskName = workflowProperties.resolveTaskName(engineTask.elementId());
 
             if (tracked == null) {
+                java.util.List<String> cands = engineTask.candidateGroups() != null
+                        ? engineTask.candidateGroups()
+                        : java.util.List.of();
                 WorkflowTask newTask = taskRepository.save(WorkflowTask.builder()
                         .userTaskKey(engineTask.key())
                         .processInstanceKey(engineTask.processInstanceKey())
@@ -199,8 +208,9 @@ public class CitizenWorkflowOrchestrationService {
                         .taskName(taskName)
                         .businessKey(instance.getBusinessKey())
                         .assignee(engineTask.assignee())
+                        .candidateGroups(cands)
                         .requiredRole(workflowProperties.resolveTaskRole(
-                                engineTask.elementId(), engineTask.candidateGroups()))
+                                engineTask.elementId(), cands))
                         .state(engineState)
                         .completedAt(parseDate(engineTask.completionDate()))
                         .build());
@@ -375,6 +385,9 @@ public class CitizenWorkflowOrchestrationService {
      */
     @Transactional
     public WorkflowInstance completeInstanceIfFinished(WorkflowInstance instance) {
+        if (instance.getStatus() == WorkflowInstanceStatus.COMPLETED) {
+            return instance;
+        }
         if (taskRepository.findOpenByProcessInstanceKey(instance.getProcessInstanceKey()).isEmpty()) {
             WorkflowInstance updated = WorkflowInstance.builder()
                     .id(instance.getId())
@@ -504,6 +517,7 @@ public class CitizenWorkflowOrchestrationService {
                 ? application.getApplicationId().toString() : null);
         variables.put("serviceName", application.getServiceName());
         variables.put("serviceCategory", application.getServiceCategory());
+        variables.put("serviceType", application.getServiceType());
         variables.put("submittedAt", application.getSubmittedAt() != null
                 ? application.getSubmittedAt().toString() : null);
 
@@ -518,17 +532,5 @@ public class CitizenWorkflowOrchestrationService {
         }
 
         return variables;
-    }
-
-    /**
-     * Extracts the first candidate group from the engine task's candidateGroups list.
-     * In Camunda 8, candidateGroups is set via the BPMN assignmentDefinition
-     * and represents the role required to claim this task.
-     */
-    private String extractCandidateGroup(List<String> candidateGroups) {
-        if (candidateGroups == null || candidateGroups.isEmpty()) {
-            return null;
-        }
-        return candidateGroups.get(0);
     }
 }

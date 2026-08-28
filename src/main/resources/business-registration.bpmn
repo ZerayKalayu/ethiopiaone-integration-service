@@ -1,0 +1,368 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_1" targetNamespace="http://bpmn.io/schema/bpmn" exporter="Camunda Modeler" exporterVersion="5.48.0">
+  <bpmn:process id="BusinessRegistration" name="Business Registration Process" isExecutable="true">
+    <bpmn:documentation>
+Business Registration Process
+
+1. Citizen submits application
+2. System validates data  
+3. Application routed by business type
+4. Background checks in parallel
+5. Final approval
+6. Certificate generated
+    </bpmn:documentation>
+    <bpmn:startEvent id="StartEvent_ApplicationReceived" name="Application Received">
+      <bpmn:outgoing>Flow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="UserTask_SubmitApplication" name="Submit Business Registration Application">
+      <bpmn:extensionElements>
+        <zeebe:assignmentDefinition candidateGroups="RECEPTIONIST" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ServiceTask_ValidateApplication" name="Validate Application Data">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="app-validator" retries="3" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ExclusiveGateway_1" name="Business Type?">
+      <bpmn:incoming>Flow_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_6a</bpmn:outgoing>
+      <bpmn:outgoing>Flow_6b</bpmn:outgoing>
+      <bpmn:outgoing>Flow_6c</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ServiceTask_2" name="Process Sole Proprietorship">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="sole-prop-processor" retries="3" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_6a</bpmn:incoming>
+      <bpmn:outgoing>Flow_7a</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ServiceTask_3" name="Process Corporation">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="corp-processor" retries="3" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_6b</bpmn:incoming>
+      <bpmn:outgoing>Flow_7b</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ServiceTask_4" name="Process Partnership">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="partnership-processor" retries="3" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_6c</bpmn:incoming>
+      <bpmn:outgoing>Flow_7c</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:parallelGateway id="ParallelGateway_1" name="Fork">
+      <bpmn:incoming>Flow_7a</bpmn:incoming>
+      <bpmn:incoming>Flow_7b</bpmn:incoming>
+      <bpmn:incoming>Flow_7c</bpmn:incoming>
+      <bpmn:outgoing>Flow_8a</bpmn:outgoing>
+      <bpmn:outgoing>Flow_8b</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:serviceTask id="ServiceTask_5" name="Tax Clearance Check">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="tax-checker" retries="3" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_8a</bpmn:incoming>
+      <bpmn:outgoing>Flow_9a</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ServiceTask_6" name="Criminal Background Check">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="bg-checker" retries="3" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_8b</bpmn:incoming>
+      <bpmn:outgoing>Flow_9b</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:parallelGateway id="ParallelGateway_2" name="Join">
+      <bpmn:incoming>Flow_9a</bpmn:incoming>
+      <bpmn:incoming>Flow_9b</bpmn:incoming>
+      <bpmn:outgoing>Flow_10</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:userTask id="UserTask_2" name="Final Approval">
+      <bpmn:extensionElements>
+        <zeebe:assignmentDefinition candidateGroups="SUPERVISOR" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_11</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="ExclusiveGateway_2" name="Decision?">
+      <bpmn:incoming>Flow_11</bpmn:incoming>
+      <bpmn:outgoing>Flow_12</bpmn:outgoing>
+      <bpmn:outgoing>Flow_12b</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ServiceTask_7" name="Generate Certificate">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="cert-generator" retries="3" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_12</bpmn:incoming>
+      <bpmn:outgoing>Flow_13</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ServiceTask_8" name="Register Business">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="registry-api" retries="3" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_13</bpmn:incoming>
+      <bpmn:outgoing>Flow_14</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ServiceTask_9" name="Generate Rejection Letter">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="doc-generator" retries="3" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_12b</bpmn:incoming>
+      <bpmn:outgoing>Flow_15</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:sendTask id="SendTask_1" name="Send Approval Email">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="send-email" retries="3" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_14</bpmn:incoming>
+      <bpmn:outgoing>Flow_16</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:sendTask id="SendTask_2" name="Send Rejection Email">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="send-email" retries="3" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_15</bpmn:incoming>
+      <bpmn:outgoing>Flow_17</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:endEvent id="EndEvent_1" name="Approved">
+      <bpmn:incoming>Flow_16</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EndEvent_2" name="Rejected">
+      <bpmn:incoming>Flow_17</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="StartEvent_ApplicationReceived" targetRef="UserTask_SubmitApplication" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="UserTask_SubmitApplication" targetRef="ServiceTask_ValidateApplication" />
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="ServiceTask_ValidateApplication" targetRef="ExclusiveGateway_1" />
+    <bpmn:sequenceFlow id="Flow_6a" name="Sole Proprietorship" sourceRef="ExclusiveGateway_1" targetRef="ServiceTask_2">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=businessType = "sole_proprietorship"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_6b" name="Corporation" sourceRef="ExclusiveGateway_1" targetRef="ServiceTask_3">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=businessType = "corporation"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_6c" name="Partnership" sourceRef="ExclusiveGateway_1" targetRef="ServiceTask_4">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=businessType = "partnership"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_7a" sourceRef="ServiceTask_2" targetRef="ParallelGateway_1" />
+    <bpmn:sequenceFlow id="Flow_7b" sourceRef="ServiceTask_3" targetRef="ParallelGateway_1" />
+    <bpmn:sequenceFlow id="Flow_7c" sourceRef="ServiceTask_4" targetRef="ParallelGateway_1" />
+    <bpmn:sequenceFlow id="Flow_8a" sourceRef="ParallelGateway_1" targetRef="ServiceTask_5" />
+    <bpmn:sequenceFlow id="Flow_8b" sourceRef="ParallelGateway_1" targetRef="ServiceTask_6" />
+    <bpmn:sequenceFlow id="Flow_9a" sourceRef="ServiceTask_5" targetRef="ParallelGateway_2" />
+    <bpmn:sequenceFlow id="Flow_9b" sourceRef="ServiceTask_6" targetRef="ParallelGateway_2" />
+    <bpmn:sequenceFlow id="Flow_10" sourceRef="ParallelGateway_2" targetRef="UserTask_2" />
+    <bpmn:sequenceFlow id="Flow_11" sourceRef="UserTask_2" targetRef="ExclusiveGateway_2" />
+    <bpmn:sequenceFlow id="Flow_12" name="Approved" sourceRef="ExclusiveGateway_2" targetRef="ServiceTask_7">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=decision = "approved"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_12b" name="Rejected" sourceRef="ExclusiveGateway_2" targetRef="ServiceTask_9">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=decision = "rejected"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_13" sourceRef="ServiceTask_7" targetRef="ServiceTask_8" />
+    <bpmn:sequenceFlow id="Flow_14" sourceRef="ServiceTask_8" targetRef="SendTask_1" />
+    <bpmn:sequenceFlow id="Flow_15" sourceRef="ServiceTask_9" targetRef="SendTask_2" />
+    <bpmn:sequenceFlow id="Flow_16" sourceRef="SendTask_1" targetRef="EndEvent_1" />
+    <bpmn:sequenceFlow id="Flow_17" sourceRef="SendTask_2" targetRef="EndEvent_2" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="BusinessRegistration">
+      <bpmndi:BPMNShape id="_BPMNShape_StartEvent_1" bpmnElement="StartEvent_ApplicationReceived">
+        <dc:Bounds x="163" y="172" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="154" y="215" width="54" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_UserTask_1" bpmnElement="UserTask_SubmitApplication">
+        <dc:Bounds x="250" y="150" width="100" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ServiceTask_1" bpmnElement="ServiceTask_ValidateApplication">
+        <dc:Bounds x="400" y="150" width="100" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ExclusiveGateway_1" bpmnElement="ExclusiveGateway_1" isMarkerVisible="true">
+        <dc:Bounds x="555" y="165" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="542" y="223" width="78" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ServiceTask_2" bpmnElement="ServiceTask_2">
+        <dc:Bounds x="670" y="78" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ServiceTask_3" bpmnElement="ServiceTask_3">
+        <dc:Bounds x="670" y="178" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ServiceTask_4" bpmnElement="ServiceTask_4">
+        <dc:Bounds x="670" y="278" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ParallelGateway_1" bpmnElement="ParallelGateway_1" isMarkerVisible="true">
+        <dc:Bounds x="825" y="193" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="839" y="251" width="22" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ServiceTask_5" bpmnElement="ServiceTask_5">
+        <dc:Bounds x="930" y="78" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ServiceTask_6" bpmnElement="ServiceTask_6">
+        <dc:Bounds x="930" y="278" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ParallelGateway_2" bpmnElement="ParallelGateway_2" isMarkerVisible="true">
+        <dc:Bounds x="1085" y="193" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1100" y="251" width="21" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_UserTask_2" bpmnElement="UserTask_2">
+        <dc:Bounds x="1190" y="150" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ExclusiveGateway_2" bpmnElement="ExclusiveGateway_2" isMarkerVisible="true">
+        <dc:Bounds x="1345" y="165" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1346" y="223" width="49" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ServiceTask_7" bpmnElement="ServiceTask_7">
+        <dc:Bounds x="1450" y="78" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ServiceTask_8" bpmnElement="ServiceTask_8">
+        <dc:Bounds x="1600" y="78" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_ServiceTask_9" bpmnElement="ServiceTask_9">
+        <dc:Bounds x="1450" y="278" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_SendTask_1" bpmnElement="SendTask_1">
+        <dc:Bounds x="1750" y="78" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_SendTask_2" bpmnElement="SendTask_2">
+        <dc:Bounds x="1600" y="278" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_EndEvent_1" bpmnElement="EndEvent_1">
+        <dc:Bounds x="1902" y="100" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1896" y="143" width="48" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_EndEvent_2" bpmnElement="EndEvent_2">
+        <dc:Bounds x="1752" y="300" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1748" y="343" width="44" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_1" bpmnElement="Flow_1">
+        <di:waypoint x="199" y="190" />
+        <di:waypoint x="250" y="190" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_2" bpmnElement="Flow_2">
+        <di:waypoint x="350" y="190" />
+        <di:waypoint x="400" y="190" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_3" bpmnElement="Flow_3">
+        <di:waypoint x="500" y="190" />
+        <di:waypoint x="555" y="190" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_6a" bpmnElement="Flow_6a">
+        <di:waypoint x="580" y="165" />
+        <di:waypoint x="580" y="118" />
+        <di:waypoint x="670" y="118" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="561" y="132" width="69" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_6b" bpmnElement="Flow_6b">
+        <di:waypoint x="605" y="190" />
+        <di:waypoint x="670" y="218" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="609" y="179" width="58" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_6c" bpmnElement="Flow_6c">
+        <di:waypoint x="580" y="215" />
+        <di:waypoint x="580" y="318" />
+        <di:waypoint x="670" y="318" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="567" y="257" width="57" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_7a" bpmnElement="Flow_7a">
+        <di:waypoint x="770" y="118" />
+        <di:waypoint x="825" y="193" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_7b" bpmnElement="Flow_7b">
+        <di:waypoint x="770" y="218" />
+        <di:waypoint x="825" y="218" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_7c" bpmnElement="Flow_7c">
+        <di:waypoint x="770" y="318" />
+        <di:waypoint x="825" y="243" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_8a" bpmnElement="Flow_8a">
+        <di:waypoint x="850" y="193" />
+        <di:waypoint x="850" y="118" />
+        <di:waypoint x="930" y="118" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_8b" bpmnElement="Flow_8b">
+        <di:waypoint x="850" y="243" />
+        <di:waypoint x="850" y="318" />
+        <di:waypoint x="930" y="318" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_9a" bpmnElement="Flow_9a">
+        <di:waypoint x="1030" y="118" />
+        <di:waypoint x="1110" y="118" />
+        <di:waypoint x="1110" y="193" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_9b" bpmnElement="Flow_9b">
+        <di:waypoint x="1030" y="318" />
+        <di:waypoint x="1110" y="318" />
+        <di:waypoint x="1110" y="243" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_10" bpmnElement="Flow_10">
+        <di:waypoint x="1135" y="218" />
+        <di:waypoint x="1190" y="218" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_11" bpmnElement="Flow_11">
+        <di:waypoint x="1290" y="190" />
+        <di:waypoint x="1345" y="190" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_12" bpmnElement="Flow_12">
+        <di:waypoint x="1370" y="165" />
+        <di:waypoint x="1370" y="118" />
+        <di:waypoint x="1450" y="118" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1361" y="132" width="48" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_12b" bpmnElement="Flow_12b">
+        <di:waypoint x="1370" y="215" />
+        <di:waypoint x="1370" y="318" />
+        <di:waypoint x="1450" y="318" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1363" y="257" width="44" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_13" bpmnElement="Flow_13">
+        <di:waypoint x="1550" y="118" />
+        <di:waypoint x="1600" y="118" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_14" bpmnElement="Flow_14">
+        <di:waypoint x="1700" y="118" />
+        <di:waypoint x="1750" y="118" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_15" bpmnElement="Flow_15">
+        <di:waypoint x="1550" y="318" />
+        <di:waypoint x="1600" y="318" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_16" bpmnElement="Flow_16">
+        <di:waypoint x="1850" y="118" />
+        <di:waypoint x="1902" y="118" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_17" bpmnElement="Flow_17">
+        <di:waypoint x="1700" y="318" />
+        <di:waypoint x="1752" y="318" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

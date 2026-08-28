@@ -19,6 +19,7 @@ public class WorkflowEngineService {
 
     private final WorkflowEngine workflowEngine;
     private final WorkflowDefinitionRepository definitionRepository;
+    private final ProcessDefinitionMetadataService processDefinitionMetadataService;
 
     @Transactional
     public WorkflowDefinition deploy(byte[] bpmnBytes, String resourceName) {
@@ -27,8 +28,21 @@ public class WorkflowEngineService {
         // Idempotent re-deploy: the broker assigns the same processDefinitionKey when the
         // BPMN is unchanged (e.g. after the broker restarted and the local mirror was kept).
         // Reuse the existing mirror row instead of inserting a duplicate key.
-        return definitionRepository.findByProcessDefinitionKey(deployed.processDefinitionKey())
+        WorkflowDefinition definition = definitionRepository.findByProcessDefinitionKey(deployed.processDefinitionKey())
                 .orElseGet(() -> persist(deployed));
+
+        // Register per-user-task metadata discovered from the model. Additive; a process
+        // without discoverable metadata (e.g. passport) simply records nothing.
+        processDefinitionMetadataService.register(
+                bpmnBytes,
+                deployed.bpmnProcessId(),
+                deployed.processDefinitionKey(),
+                deployed.version(),
+                deployed.resourceName(),
+                null
+        );
+
+        return definition;
     }
 
     private WorkflowDefinition persist(DeployedWorkflowDefinition deployed) {

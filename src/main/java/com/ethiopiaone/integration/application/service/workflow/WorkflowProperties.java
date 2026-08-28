@@ -32,6 +32,8 @@ public class WorkflowProperties {
 
     private String autoDeployResource = "classpath:passport-process-new.bpmn";
 
+    private List<String> autoDeployResources = new ArrayList<>();
+
     private boolean taskSyncEnabled = true;
 
     private long taskSyncIntervalMs = 15_000;
@@ -55,6 +57,14 @@ public class WorkflowProperties {
      */
     @Setter
     private ObjectProvider<UserWorkflowRoleService> userWorkflowRoleServiceProvider;
+
+    /**
+     * Process-model metadata (task names / candidate roles parsed at deploy
+     * time). Lazily injected via ObjectProvider for the same reason as
+     * {@link #userWorkflowRoleServiceProvider}.
+     */
+    @Setter
+    private ObjectProvider<ProcessDefinitionMetadataService> processDefinitionMetadataProvider;
 
     public Optional<String> resolveBpmnProcessId(String serviceCategory) {
         if (serviceCategory == null) {
@@ -122,22 +132,65 @@ public class WorkflowProperties {
     }
 
     public String resolveTaskName(String elementId) {
+        // DB-backed process-model metadata first; YAML fallback for processes
+        // deployed without discoverable metadata (e.g. passport).
+        ProcessDefinitionMetadataService metadata = metadataServiceOrNull();
+        if (metadata != null) {
+            Optional<String> fromDb = metadata.findTaskName(elementId);
+            if (fromDb.isPresent()) {
+                return fromDb.get();
+            }
+        }
         return taskNames.getOrDefault(elementId, elementId);
     }
 
     /**
-     * Resolves the required role for a BPMN user task element. Falls back
-     * to the engine-provided candidate group when no config mapping exists.
+     * Resolves the roles allowed to act on a BPMN user task. Prefers an
+     * explicit config mapping (taskRoles) when present; otherwise uses the
+     * candidate groups discovered from the process model at deploy time;
+     * finally falls back to the engine-provided candidate groups. Super admin
+     * and empty sets are handled by the callers via {@link #canUserActOnTask}.
      */
-    public String resolveTaskRole(String elementId, List<String> engineCandidateGroups) {
+    public List<String> resolveTaskRoles(String elementId, List<String> engineCandidateGroups) {
         String fromConfig = taskRoles.get(elementId);
         if (fromConfig != null && !fromConfig.isBlank()) {
-            return fromConfig;
+            return splitRoles(fromConfig);
+        }
+        ProcessDefinitionMetadataService metadata = metadataServiceOrNull();
+        if (metadata != null) {
+            Optional<List<String>> fromDb = metadata.findCandidateGroups(elementId);
+            if (fromDb.isPresent()) {
+                return fromDb.get();
+            }
         }
         if (engineCandidateGroups != null && !engineCandidateGroups.isEmpty()) {
-            return engineCandidateGroups.get(0);
+            return engineCandidateGroups.stream().distinct().toList();
         }
-        return null;
+        return List.of();
+    }
+
+    /**
+     * Like {@link #resolveTaskRoles} but returns the first/primary role, used
+     * as the task's representative required role for backward compatibility.
+     */
+    public String resolveTaskRole(String elementId, List<String> engineCandidateGroups) {
+        List<String> roles = resolveTaskRoles(elementId, engineCandidateGroups);
+        return roles.isEmpty() ? null : roles.get(0);
+    }
+
+    private ProcessDefinitionMetadataService metadataServiceOrNull() {
+        if (processDefinitionMetadataProvider == null) {
+            return null;
+        }
+        return processDefinitionMetadataProvider.getIfAvailable();
+    }
+
+    private List<String> splitRoles(String raw) {
+        return java.util.Arrays.stream(raw.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .toList();
     }
 
     public java.util.Set<String> getUserWorkflowRoles(String username) {
@@ -180,6 +233,22 @@ public class WorkflowProperties {
             return true;
         }
         return getUserWorkflowRoles(username).contains(requiredRole);
+    }
+
+    /**
+     * Returns true when the user may act on a task that is open to any of the
+     * given candidate roles/group. An empty candidate set grants access to
+     * any user (no role restriction). A super-admin may act on any task.
+     */
+    public boolean canUserActOnTask(String username, java.util.Collection<String> candidateRoles) {
+        if (candidateRoles == null || candidateRoles.isEmpty()) {
+            return true;
+        }
+        if (isSuperAdmin(username)) {
+            return true;
+        }
+        java.util.Set<String> userRoles = getUserWorkflowRoles(username);
+        return candidateRoles.stream().anyMatch(userRoles::contains);
     }
 
     @Getter

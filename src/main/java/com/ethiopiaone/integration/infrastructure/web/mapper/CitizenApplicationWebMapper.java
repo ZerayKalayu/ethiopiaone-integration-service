@@ -45,6 +45,7 @@ public class CitizenApplicationWebMapper {
                 dto.serviceName(),
                 dto.applicationId(),
                 dto.serviceCategory(),
+                dto.serviceType(),
                 applicantInfo,
                 dto.serviceFormData(),
                 docs
@@ -90,6 +91,7 @@ public class CitizenApplicationWebMapper {
                 request.serviceName(),
                 request.applicationId(),
                 request.serviceCategory(),
+                null,
                 applicantInfo,
                 request.formData(),
                 docs
@@ -160,6 +162,7 @@ public class CitizenApplicationWebMapper {
                 domain.getServiceId(),
                 domain.getServiceName(),
                 domain.getServiceCategory(),
+                domain.getServiceType(),
 
                 applicantDto,
 

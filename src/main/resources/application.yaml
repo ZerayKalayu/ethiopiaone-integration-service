@@ -170,13 +170,28 @@ ethiopiaone:
   workflow:
     auto-deploy-enabled: ${ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_ENABLED:false}
     auto-deploy-resource: ${ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_RESOURCE:classpath:passport-process-new.bpmn}
+    auto-deploy-resources:
+      - classpath:passport-process-new.bpmn
+      - classpath:business-registration.bpmn
     process-definitions:
       - service-category: Immigration
         bpmn-process-id: process-passport-application
         resource: passport-process-new.bpmn
+      - service-category: Business
+        bpmn-process-id: BusinessRegistration
+        resource: business-registration.bpmn
     job-workers:
       - job-type: send-email
         max-jobs-active: 5
+      - job-type: app-validator
+      - job-type: sole-prop-processor
+      - job-type: corp-processor
+      - job-type: partnership-processor
+      - job-type: tax-checker
+      - job-type: bg-checker
+      - job-type: cert-generator
+      - job-type: registry-api
+      - job-type: doc-generator
     task-element-ids:
       Activity_1ackfqe: MARK_RECEIVED   # Receive Application
       Activity_1272mt7: VERIFY_DOCUMENTS # Review Documents

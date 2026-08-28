@@ -4,6 +4,7 @@ import com.ethiopiaone.integration.domain.enums.WorkflowTaskState;
 import lombok.*;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -24,6 +25,7 @@ public class WorkflowTask {
     private String businessKey;
     private String assignee;
     private String requiredRole;
+    private List<String> candidateGroups;
     private WorkflowTaskState state;
     private LocalDateTime createdAt;
     private LocalDateTime claimedAt;

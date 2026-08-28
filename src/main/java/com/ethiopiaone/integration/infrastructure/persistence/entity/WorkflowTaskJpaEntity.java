@@ -52,6 +52,9 @@ public class WorkflowTaskJpaEntity {
     @Column(name = "required_role", length = 50)
     private String requiredRole;
 
+    @Column(name = "candidate_groups", length = 255)
+    private String candidateGroups;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "state", nullable = false, length = 30)
     private WorkflowTaskState state;

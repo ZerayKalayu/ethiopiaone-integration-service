@@ -56,6 +56,9 @@ public class CitizenApplicationJpaEntity {
     @Column(name = "service_category", nullable = false)
     private String serviceCategory;
 
+    @Column(name = "service_type", length = 100)
+    private String serviceType;
+
     // ── Applicant core — real typed columns for direct querying ────────────
     @Column(name = "full_name", nullable = false)
     private String fullName;
