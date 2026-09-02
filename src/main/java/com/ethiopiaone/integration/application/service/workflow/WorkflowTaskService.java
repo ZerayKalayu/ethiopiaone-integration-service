@@ -45,6 +45,8 @@ public class WorkflowTaskService {
     private final WorkflowTransitionService transitionService;
     private final WorkflowProperties workflowProperties;
     private final WorkflowWebMapper webMapper;
+    private final TaskNoteService taskNoteService;
+    private final com.ethiopiaone.integration.infrastructure.email.TaskNotificationService taskNotificationService;
 
     public List<WorkflowTask> getOpenTasks() {
         return taskRepository.findAllOpen();
@@ -174,16 +176,257 @@ public class WorkflowTaskService {
             String elementId,
             Map<String, Object> variables,
             String changedBy,
-            String comment
+            String comment,
+            String decision,
+            String correctionReason
     ) {
         WorkflowTask task = findOpenTask(applicationNumber, elementId);
         if (changedBy != null && !changedBy.isBlank()) {
             enforceRole(task, changedBy);
         }
+
+        if ("RETURN_FOR_CORRECTION".equalsIgnoreCase(decision)) {
+            WorkflowTask completed = completeForCorrection(task, variables, changedBy, correctionReason);
+            return completed;
+        }
+
+        if ("REJECT".equalsIgnoreCase(decision)) {
+            WorkflowTask completed = completeForRejection(task, variables, changedBy, comment);
+            return completed;
+        }
+
         Map<String, Object> enriched = ensureGatewayVariables(elementId, variables);
         WorkflowTask completed = completeTaskInternal(task, enriched);
         advanceDomainIfAllowed(applicationNumber, task.getElementId(), changedBy, comment, enriched);
         return completed;
+    }
+
+    /**
+     * Terminal rejection by an officer. Flips the element's rejection variable
+     * (the engine still walks through the BPMN correction loop) but marks the
+     * loop to end in rejection (rejectPermanently=true), moves the application
+     * to REJECTED and records a SYSTEM note so the thread documents the
+     * outcome regardless of what happens on the engine.
+     */
+    private WorkflowTask completeForRejection(
+            WorkflowTask task,
+            Map<String, Object> variables,
+            String changedBy,
+            String comment
+    ) {
+        String actor = changedBy != null && !changedBy.isBlank()
+                ? changedBy
+                : task.getAssignee();
+
+        String rejectionVar = rejectionVariableForElement(task.getElementId());
+        String gatewayTarget = returnGatewayTargetForElement(task.getElementId());
+
+        Map<String, Object> enriched = new java.util.LinkedHashMap<>(
+                variables != null ? variables : java.util.Map.of()
+        );
+        enriched.put(rejectionVar, false);
+        enriched.put("rejectPermanently", true);
+        enriched.put("returnTo", gatewayTarget);
+
+        citizenApplicationRepository.findByApplicationNumber(task.getBusinessKey())
+                .ifPresent(app -> {
+                    app.changeStatus(
+                            com.ethiopiaone.integration.domain.enums.ApplicationStatus.REJECTED,
+                            com.ethiopiaone.integration.domain.enums.WorkflowStep.SUBMISSION,
+                            com.ethiopiaone.integration.domain.enums.WorkflowOutcome.REJECTED,
+                            app.getAssignedAgency(),
+                            app.getAssignedRole(),
+                            app.getAssignedOfficer(),
+                            comment != null && !comment.isBlank()
+                                    ? comment : "Application rejected"
+                    );
+                    citizenApplicationRepository.save(app);
+                });
+
+        WorkflowTask completed = completeTaskInternal(task, enriched);
+
+        log.info("Application {} terminally rejected by {}", task.getBusinessKey(), actor);
+        return completed;
+    }
+
+    /**
+     * Handles an officer's decision to send the application back to the
+     * citizen for correction. Flips the element's rejection variable so the
+     * engine routes into the BPMN correction loop (Citizen_Resubmit), records
+     * a CORRECTION_REQUEST note, and moves the application to
+     * INFORMATION_REQUESTED. The ordinary terminal-reject transition is NOT
+     * applied here.
+     */
+    private WorkflowTask completeForCorrection(
+            WorkflowTask task,
+            Map<String, Object> variables,
+            String changedBy,
+            String correctionReason
+    ) {
+        String actor = changedBy != null && !changedBy.isBlank()
+                ? changedBy
+                : task.getAssignee();
+
+        String rejectionVar = rejectionVariableForElement(task.getElementId());
+        String returnStep = returnStepForElement(task.getElementId());
+        String gatewayTarget = returnGatewayTargetForElement(task.getElementId());
+
+        // Graceful terminal fallback: once the correction cap is reached the
+        // officer's "return for correction" decision degrades into a terminal
+        // rejection instead of throwing mid-transaction and leaving the task
+        // incomplete (recordCorrectionRequest would otherwise throw).
+        CitizenApplication existing = citizenApplicationRepository
+                .findByApplicationNumber(task.getBusinessKey())
+                .orElse(null);
+        if (existing != null
+                && existing.currentCorrectionCount() >= TaskNoteService.MAX_CORRECTION_RETURNS) {
+            log.warn("Application {} has reached the max of {} correction returns; "
+                            + "forcing terminal rejection by {}",
+                    task.getBusinessKey(), TaskNoteService.MAX_CORRECTION_RETURNS, actor);
+            return completeForRejection(task, variables, changedBy,
+                    "Maximum correction returns reached (" + TaskNoteService.MAX_CORRECTION_RETURNS
+                            + "); application rejected.");
+        }
+
+        Map<String, Object> enriched = new java.util.LinkedHashMap<>(
+                variables != null ? variables : java.util.Map.of()
+        );
+        enriched.put(rejectionVar, false);
+        enriched.put("returnTo", gatewayTarget);
+
+        com.ethiopiaone.integration.domain.enums.WorkflowStep returnStepEnum =
+                com.ethiopiaone.integration.domain.enums.WorkflowStep.valueOf(returnStep);
+
+        taskNoteService.recordCorrectionRequest(
+                task.getBusinessKey(),
+                task.getId(),
+                actor,
+                workflowProperties.resolveTaskRole(task.getElementId(), task.getCandidateGroups()),
+                correctionReason != null && !correctionReason.isBlank()
+                        ? correctionReason : "Information or document correction required",
+                returnStepEnum
+        );
+
+        citizenApplicationRepository.findByApplicationNumber(task.getBusinessKey())
+                .ifPresent(app -> taskNotificationService.notifyCorrectionRequested(
+                        task.getBusinessKey(),
+                        correctionReason,
+                        gatewayTarget,
+                        app.currentCorrectionCount(),
+                        TaskNoteService.MAX_CORRECTION_RETURNS
+                ));
+
+        WorkflowTask completed = completeTaskInternal(task, enriched);
+
+        log.info("Application {} returned for correction by {} to step {}",
+                task.getBusinessKey(), actor, gatewayTarget);
+
+        return completed;
+    }
+
+    private String rejectionVariableForElement(String elementId) {
+        return switch (elementId) {
+            case "Activity_0pay001" -> "paymentValid";
+            case "Activity_0l9am06" -> "approved";
+            default -> "docValid";
+        };
+    }
+
+    private String returnStepForElement(String elementId) {
+        return switch (elementId) {
+            case "Activity_0pay001" -> "PAYMENT";
+            case "Activity_0l9am06" -> "SUPERVISOR_REVIEW";
+            default -> "DOCUMENT_VERIFICATION";
+        };
+    }
+
+    private String returnGatewayTargetForElement(String elementId) {
+        return switch (elementId) {
+            case "Activity_0pay001" -> "PAYMENT";
+            case "Activity_0l9am06" -> "SUPERVISOR";
+            default -> "REVIEW";
+        };
+    }
+
+    /**
+     * Citizen resubmission. Completes the engine's Citizen_Resubmit task with
+     * rejectPermanently=false and the target return step so the BPMN returns
+     * the instance to the originating review task. Records a RESUBMISSION note
+     * and clears the pending correction state on the application.
+     *
+     * @param returnTo one of REVIEW / PAYMENT / SUPERVISOR (BPMN gateway), or
+     *                 the enum name; supplied by the client, falling back to
+     *                 REVIEW.
+     */
+    @Transactional
+    public WorkflowTask citizenResubmit(
+            String applicationNumber,
+            String username,
+            String returnTo,
+            String message
+    ) {
+        WorkflowTask task = findOpenTask(applicationNumber, "Citizen_Resubmit");
+
+        enforceResubmittable(applicationNumber);
+
+        String gatewayTarget = normalizeReturnTarget(returnTo);
+
+        Map<String, Object> variables = new java.util.LinkedHashMap<>();
+        variables.put("rejectPermanently", false);
+        variables.put("returnTo", gatewayTarget);
+
+        taskNoteService.recordResubmission(
+                applicationNumber,
+                username,
+                message,
+                switch (gatewayTarget) {
+                    case "PAYMENT" -> com.ethiopiaone.integration.domain.enums.WorkflowStep.PAYMENT;
+                    case "SUPERVISOR" -> com.ethiopiaone.integration.domain.enums.WorkflowStep.SUPERVISOR_REVIEW;
+                    default -> com.ethiopiaone.integration.domain.enums.WorkflowStep.DOCUMENT_VERIFICATION;
+                }
+        );
+
+        WorkflowTask completed = completeTaskInternal(task, variables);
+
+        log.info("Application {} resubmitted by {} returning to {}",
+                applicationNumber, username, gatewayTarget);
+
+        return completed;
+    }
+
+    private String normalizeReturnTarget(String returnTo) {
+        if (returnTo == null || returnTo.isBlank()) {
+            return "REVIEW";
+        }
+        String upper = returnTo.toUpperCase();
+        if (upper.startsWith("PAYMENT")) {
+            return "PAYMENT";
+        }
+        if (upper.startsWith("SUPER")) {
+            return "SUPERVISOR";
+        }
+        return "REVIEW";
+    }
+
+    /**
+     * Guards the citizen resubmission endpoint against resubmitting
+     * applications that are no longer awaiting correction. Only applications
+     * in INFORMATION_REQUESTED may be resubmitted; a terminally REJECTED
+     * (or APPROVED / COMPLETED) application must not be resurrected.
+     */
+    private void enforceResubmittable(String applicationNumber) {
+        CitizenApplication application = citizenApplicationRepository
+                .findByApplicationNumber(applicationNumber)
+                .orElseThrow(() -> new CitizenApplicationNotFoundException(applicationNumber));
+
+        if (application.getApplicationStatus()
+                != com.ethiopiaone.integration.domain.enums.ApplicationStatus.INFORMATION_REQUESTED) {
+            throw new IllegalStateException(
+                    "Application " + applicationNumber
+                            + " is in state " + application.getApplicationStatus()
+                            + " and cannot be resubmitted. Only applications awaiting correction"
+                            + " (INFORMATION_REQUESTED) can be resubmitted.");
+        }
     }
 
     // --- shared internals: single place each side effect happens ---

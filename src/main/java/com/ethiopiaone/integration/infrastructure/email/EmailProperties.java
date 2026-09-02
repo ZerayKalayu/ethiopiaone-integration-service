@@ -18,4 +18,5 @@ public class EmailProperties {
     private String applicationPaymentRejectedSubject = "Payment Not Verified - EthiopiaOne ServiceFlow";
     private String applicationFinalRejectedSubject = "Application Rejected - EthiopiaOne ServiceFlow";
     private String taskAssignmentSubject = "New Task Pending - EthiopiaOne ServiceFlow";
+    private String correctionRequestedSubject = "Action Required: Correct Your Application - EthiopiaOne ServiceFlow";
 }

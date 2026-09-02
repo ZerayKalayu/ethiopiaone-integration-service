@@ -1,5 +1,6 @@
 package com.ethiopiaone.integration.application.service.workflow;
 
+import com.ethiopiaone.integration.domain.model.form.FormSchema;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowAction;
 import lombok.Getter;
 import lombok.Setter;
@@ -92,8 +93,9 @@ public class WorkflowProperties {
      * Resolves the workflow action for a completed user task, optionally
      * considering completion variables to pick a variable-aware action.
      * For example, completing "Review Documents" with {@code docValid=false}
-     * maps to {@link WorkflowAction#REJECT} instead of the default
-     * {@link WorkflowAction#VERIFY_DOCUMENTS}.
+     * routes the engine through the BPMN correction loop, so it maps to
+     * {@link WorkflowAction#RETURN_FOR_CORRECTION} (not a terminal reject)
+     * unless {@code rejectPermanently=true} was set for a terminal rejection.
      */
     public Optional<WorkflowAction> resolveAction(String elementId, Map<String, Object> variables) {
         if (variables == null || variables.isEmpty()) {
@@ -104,21 +106,35 @@ public class WorkflowProperties {
             return Optional.empty();
         }
 
+        boolean terminalReject = resolveBooleanVar(variables, "rejectPermanently").orElse(false);
+
         return switch (baseAction) {
             case "VERIFY_DOCUMENTS" -> {
                 Boolean docValid = resolveBooleanVar(variables, "docValid").orElse(true);
-                yield docValid ? Optional.of(WorkflowAction.SEND_TO_PAYMENT)
-                        : Optional.of(WorkflowAction.REJECT);
+                if (docValid) {
+                    yield Optional.of(WorkflowAction.SEND_TO_PAYMENT);
+                }
+                yield terminalReject
+                        ? Optional.of(WorkflowAction.REJECT)
+                        : Optional.of(WorkflowAction.RETURN_FOR_CORRECTION);
             }
             case "PAYMENT_CONFIRMED" -> {
                 Boolean paymentValid = resolveBooleanVar(variables, "paymentValid").orElse(true);
-                yield paymentValid ? Optional.of(WorkflowAction.PAYMENT_CONFIRMED)
-                        : Optional.of(WorkflowAction.PAYMENT_FAILED);
+                if (paymentValid) {
+                    yield Optional.of(WorkflowAction.PAYMENT_CONFIRMED);
+                }
+                yield terminalReject
+                        ? Optional.of(WorkflowAction.PAYMENT_FAILED)
+                        : Optional.of(WorkflowAction.RETURN_FOR_CORRECTION);
             }
             case "APPROVE" -> {
                 Boolean approved = resolveBooleanVar(variables, "approved").orElse(true);
-                yield approved ? Optional.of(WorkflowAction.APPROVE)
-                        : Optional.of(WorkflowAction.REJECT);
+                if (approved) {
+                    yield Optional.of(WorkflowAction.APPROVE);
+                }
+                yield terminalReject
+                        ? Optional.of(WorkflowAction.REJECT)
+                        : Optional.of(WorkflowAction.RETURN_FOR_CORRECTION);
             }
             default -> resolveAction(elementId);
         };
@@ -259,6 +275,9 @@ public class WorkflowProperties {
         private String serviceCategory;
         private String bpmnProcessId;
         private String resource;
+
+        /** Dynamic form schema (JSON-Schema-like) for this service, if any. */
+        private FormSchema formSchema;
     }
 
     @Getter

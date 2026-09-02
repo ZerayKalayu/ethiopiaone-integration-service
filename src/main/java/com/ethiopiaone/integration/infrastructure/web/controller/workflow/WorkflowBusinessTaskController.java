@@ -85,9 +85,38 @@ public class WorkflowBusinessTaskController {
                                         ? request.variables()
                                         : java.util.Map.of(),
                                 request.changedBy(),
-                                request.comment()
+                                request.comment(),
+                                request.decision(),
+                                request.correctionReason()
                         )
                 )
         );
+    }
+
+    @PostMapping("/Citizen_Resubmit/resubmit")
+    public ResponseEntity<WorkflowTaskResponse> citizenResubmit(
+            @PathVariable String applicationNumber,
+            @RequestBody CitizenResubmitRequest request
+    ) {
+        log.info("Citizen resubmission. applicationNumber={} returnTo={}",
+                applicationNumber, request.returnTo());
+
+        return ResponseEntity.ok(
+                mapper.toTaskResponse(
+                        workflowTaskService.citizenResubmit(
+                                applicationNumber,
+                                request.username() != null ? request.username() : "citizen",
+                                request.returnTo(),
+                                request.message()
+                        )
+                )
+        );
+    }
+
+    public record CitizenResubmitRequest(
+            String username,
+            String returnTo,
+            String message
+    ) {
     }
 }

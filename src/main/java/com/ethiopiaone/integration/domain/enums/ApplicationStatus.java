@@ -9,6 +9,8 @@ public enum ApplicationStatus {
 
     UNDER_REVIEW,
 
+    INFORMATION_REQUESTED,
+
     APPROVED,
 
     REJECTED,

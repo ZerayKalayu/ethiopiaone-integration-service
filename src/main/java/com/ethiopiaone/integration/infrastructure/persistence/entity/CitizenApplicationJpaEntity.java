@@ -128,6 +128,19 @@ public class CitizenApplicationJpaEntity {
     @Column(name="review_comment", length = 250)
     private String reviewComment;
 
+    // ── Correction / information requested tracking ────────────────────────
+    @Column(name = "correction_requested_by", length = 255)
+    private String correctionRequestedBy;
+
+    @Column(name = "correction_requested_at")
+    private LocalDateTime correctionRequestedAt;
+
+    @Column(name = "correction_message", columnDefinition = "TEXT")
+    private String correctionMessage;
+
+    @Column(name = "correction_count")
+    private Integer correctionCount;
+
     @CreationTimestamp
     @Column(name = "submitted_at", updatable = false, nullable = false)
     private LocalDateTime submittedAt;

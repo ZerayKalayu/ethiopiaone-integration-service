@@ -80,7 +80,7 @@ public class CitizenApplicationDocumentController {
         return ResponseEntity.ok(documents);
     }
 
-    // ── Download (streaming) ───────────────────────────────────────────────────
+    // ── Download (streaming, local bucket) ─────────────────────────────────────
 
     @GetMapping("/{id}/download")
     public ResponseEntity<InputStreamResource> download(
@@ -101,6 +101,28 @@ public class CitizenApplicationDocumentController {
                         MediaType.parseMediaType(document.contentType())
                 )
                 .contentLength(document.size())
+                .body(resource);
+    }
+
+    // ── Download from an explicit source endpoint/bucket (remote citizen portal) ─
+    // Real-world path: citizen uploads to the remote portal's object store;
+    // EthiopiaOne stores only a reference and fetches the object on demand.
+
+    @GetMapping("/remote/download")
+    public ResponseEntity<InputStreamResource> downloadFromSource(
+            @RequestParam String endpoint,
+            @RequestParam String bucket,
+            @RequestParam String objectName
+    ) {
+        InputStreamResource resource = new InputStreamResource(
+                manageDocumentService.downloadFromSource(endpoint, bucket, objectName));
+
+        return ResponseEntity.ok()
+                .header(
+                        HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + objectName + "\""
+                )
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .body(resource);
     }
 

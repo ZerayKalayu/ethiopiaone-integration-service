@@ -172,7 +172,13 @@ public class CitizenApplicationWebMapper {
 
                 domain.getSubmittedAt(),
 
-                domain.getUpdatedAt()
+                domain.getUpdatedAt(),
+
+                domain.getCorrectionRequestedBy(),
+                domain.getCorrectionRequestedAt(),
+                domain.getCorrectionMessage(),
+                domain.getCorrectionCount(),
+                com.ethiopiaone.integration.application.service.workflow.TaskNoteService.MAX_CORRECTION_RETURNS
 
         );
     }

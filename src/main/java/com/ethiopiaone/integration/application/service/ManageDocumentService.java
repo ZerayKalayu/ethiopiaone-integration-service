@@ -29,7 +29,8 @@ public class ManageDocumentService {
             UUID applicationId
     ) {
         String objectName =
-                UUID.randomUUID() + "-" + file.getOriginalFilename();
+                "applications/" + applicationId
+                        + "/" + UUID.randomUUID() + "-" + file.getOriginalFilename();
 
         try {
             minioService.uploadFile(
@@ -86,6 +87,16 @@ public class ManageDocumentService {
     public InputStream download(UUID id) {
         UploadedDocument document = get(id);
         return minioService.downloadFile(document.objectName());
+    }
+
+    // ── Download from an explicit source endpoint/bucket (remote citizen portal) ─
+
+    public InputStream downloadFromSource(
+            String endpoint,
+            String bucket,
+            String objectName
+    ) {
+        return minioService.downloadFromSource(endpoint, bucket, objectName);
     }
 
     // ── Delete document only (NOT the application) ─────────────────────────────

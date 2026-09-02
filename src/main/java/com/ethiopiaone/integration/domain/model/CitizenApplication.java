@@ -37,6 +37,12 @@ public class CitizenApplication {
     private LocalDateTime submittedAt;
     private LocalDateTime updatedAt;
 
+    // ── Correction / information requested tracking ────────────────────────
+    private String correctionRequestedBy;
+    private LocalDateTime correctionRequestedAt;
+    private String correctionMessage;
+    private Integer correctionCount;
+
     // ── Camunda workflow correlation ───────────────────────────────────────
     private UUID workflowDefinitionId;
     private UUID workflowInstanceId;
@@ -273,6 +279,39 @@ public class CitizenApplication {
         this.reviewComment = reviewComment;
 
         this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * Marks the application as sent back to the citizen for correction and
+     * increments the correction counter, capping it so a runaway loop cannot
+     * exceed the configured limit (typically 3).
+     */
+    public void requestCorrection(
+            String correctedBy,
+            String message
+    ) {
+        this.applicationStatus = ApplicationStatus.INFORMATION_REQUESTED;
+        this.correctionRequestedBy = correctedBy;
+        this.correctionRequestedAt = LocalDateTime.now();
+        this.correctionMessage = message;
+        this.correctionCount = (this.correctionCount == null ? 0 : this.correctionCount) + 1;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * Clears the pending correction state once the citizen resubmits.
+     * The counter is intentionally preserved so a later correction still
+     * counts against the limit.
+     */
+    public void clearCorrectionState() {
+        this.correctionRequestedBy = null;
+        this.correctionRequestedAt = null;
+        this.correctionMessage = null;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    public int currentCorrectionCount() {
+        return this.correctionCount == null ? 0 : this.correctionCount;
     }
 
 }

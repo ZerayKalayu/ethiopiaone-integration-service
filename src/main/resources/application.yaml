@@ -161,6 +161,7 @@ app:
     application-payment-rejected-subject: "Payment Not Verified - EthiopiaOne ServiceFlow"
     application-final-rejected-subject: "Application Rejected - EthiopiaOne ServiceFlow"
     task-assignment-subject: "New Task Pending - EthiopiaOne ServiceFlow"
+    correction-requested-subject: "Action Required: Correct Your Application - EthiopiaOne ServiceFlow"
 
 
 # ── Workflow orchestration ────────────────────────────────────────────────────
@@ -180,6 +181,27 @@ ethiopiaone:
       - service-category: Business
         bpmn-process-id: BusinessRegistration
         resource: business-registration.bpmn
+        form-schema:
+          title: Business Registration
+          fields:
+            - key: businessType
+              label: Business Type
+              type: ENUM
+              required: true
+              allowed-values: [sole_proprietorship, corporation, partnership]
+            - key: companyName
+              label: Company Name
+              type: TEXT
+              required: true
+              max-length: 120
+            - key: shareCapital
+              label: Share Capital
+              type: NUMBER
+              min: 0
+          variable-mapping:
+            businessType: businessType
+            companyName: companyName
+            shareCapital: shareCapital
     job-workers:
       - job-type: send-email
         max-jobs-active: 5
