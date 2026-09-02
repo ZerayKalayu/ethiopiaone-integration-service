@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/"
+             xmlns:dmndi="https://omg.org/spec/DMN/20191111/DMNDI/1.0/"
+             xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+             xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+             id="dmn_business_registration_eligibility"
+             name="Business Registration Eligibility"
+             namespace="http://ethiopiaone.gov.et/dmn"
+             exporter="Camunda Modeler"
+             exporterVersion="5.48.0">
+  <decision id="businessEligibility" name="Business Registration Eligibility">
+    <decisionTable id="DecisionTable_BusinessEligibility" hitPolicy="FIRST">
+      <input id="Input_businessType" label="Business Type">
+        <inputExpression id="InputExpression_businessType" typeRef="string">
+          <text>businessType</text>
+        </inputExpression>
+      </input>
+      <input id="Input_shareCapital" label="Share Capital">
+        <inputExpression id="InputExpression_shareCapital" typeRef="number">
+          <text>shareCapital</text>
+        </inputExpression>
+      </input>
+      <input id="Input_taxCleared" label="Tax Cleared">
+        <inputExpression id="InputExpression_taxCleared" typeRef="boolean">
+          <text>taxCleared</text>
+        </inputExpression>
+      </input>
+      <input id="Input_backgroundCleared" label="Background Cleared">
+        <inputExpression id="InputExpression_backgroundCleared" typeRef="boolean">
+          <text>backgroundCleared</text>
+        </inputExpression>
+      </input>
+      <output id="Output_decision" label="Decision" name="decision" typeRef="string" />
+      <rule id="Rule_tax_failed">
+        <inputEntry id="UnaryTests_tax_failed"><text>-</text></inputEntry>
+        <inputEntry id="UnaryTests_tax_failed_capital"><text>-</text></inputEntry>
+        <inputEntry id="UnaryTests_tax_failed_clearance"><text>false</text></inputEntry>
+        <inputEntry id="UnaryTests_tax_failed_background"><text>-</text></inputEntry>
+        <outputEntry id="LiteralExpression_tax_failed"><text>"rejected"</text></outputEntry>
+      </rule>
+      <rule id="Rule_background_failed">
+        <inputEntry id="UnaryTests_background_failed"><text>-</text></inputEntry>
+        <inputEntry id="UnaryTests_background_failed_capital"><text>-</text></inputEntry>
+        <inputEntry id="UnaryTests_background_failed_clearance"><text>-</text></inputEntry>
+        <inputEntry id="UnaryTests_background_failed_background"><text>false</text></inputEntry>
+        <outputEntry id="LiteralExpression_background_failed"><text>"rejected"</text></outputEntry>
+      </rule>
+      <rule id="Rule_corporation_low_capital">
+        <inputEntry id="UnaryTests_corporation_low"><text>"corporation"</text></inputEntry>
+        <inputEntry id="UnaryTests_corporation_low_capital"><text>&lt; 100000</text></inputEntry>
+        <inputEntry id="UnaryTests_corporation_low_clearance"><text>-</text></inputEntry>
+        <inputEntry id="UnaryTests_corporation_low_background"><text>-</text></inputEntry>
+        <outputEntry id="LiteralExpression_corporation_low"><text>"rejected"</text></outputEntry>
+      </rule>
+      <rule id="Rule_partnership_low_capital">
+        <inputEntry id="UnaryTests_partnership_low"><text>"partnership"</text></inputEntry>
+        <inputEntry id="UnaryTests_partnership_low_capital"><text>&lt; 50000</text></inputEntry>
+        <inputEntry id="UnaryTests_partnership_low_clearance"><text>-</text></inputEntry>
+        <inputEntry id="UnaryTests_partnership_low_background"><text>-</text></inputEntry>
+        <outputEntry id="LiteralExpression_partnership_low"><text>"rejected"</text></outputEntry>
+      </rule>
+      <rule id="Rule_sole_proprietorship_low_capital">
+        <inputEntry id="UnaryTests_sole_prop_low"><text>"sole_proprietorship"</text></inputEntry>
+        <inputEntry id="UnaryTests_sole_prop_low_capital"><text>&lt; 10000</text></inputEntry>
+        <inputEntry id="UnaryTests_sole_prop_low_clearance"><text>-</text></inputEntry>
+        <inputEntry id="UnaryTests_sole_prop_low_background"><text>-</text></inputEntry>
+        <outputEntry id="LiteralExpression_sole_prop_low"><text>"rejected"</text></outputEntry>
+      </rule>
+      <rule id="Rule_approved">
+        <inputEntry id="UnaryTests_approved_type"><text>-</text></inputEntry>
+        <inputEntry id="UnaryTests_approved_capital"><text>-</text></inputEntry>
+        <inputEntry id="UnaryTests_approved_clearance"><text>-</text></inputEntry>
+        <inputEntry id="UnaryTests_approved_background"><text>-</text></inputEntry>
+        <outputEntry id="LiteralExpression_approved"><text>"approved"</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

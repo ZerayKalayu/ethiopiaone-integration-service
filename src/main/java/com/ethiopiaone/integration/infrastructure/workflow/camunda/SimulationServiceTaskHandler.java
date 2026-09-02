@@ -42,6 +42,10 @@ public class SimulationServiceTaskHandler implements ServiceTaskHandler {
         log.info("Simulating service task jobType='{}' (jobKey={})", type, job.getKey());
 
         switch (type) {
+            case "tax-checker":
+                return Map.of("taxCleared", true);
+            case "bg-checker":
+                return Map.of("backgroundCleared", true);
             case "cert-generator":
                 return Map.of("certificateNumber", "CERT-" + job.getKey() % 100000);
             case "registry-api":

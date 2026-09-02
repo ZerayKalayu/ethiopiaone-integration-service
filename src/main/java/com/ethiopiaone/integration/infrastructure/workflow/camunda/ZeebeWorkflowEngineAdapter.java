@@ -7,6 +7,7 @@ import com.ethiopiaone.integration.domain.model.EngineUserTask;
 import com.ethiopiaone.integration.domain.model.StartedWorkflowInstance;
 import io.camunda.zeebe.client.ZeebeClient;
 import io.camunda.zeebe.client.api.command.ClientException;
+import io.camunda.zeebe.client.api.response.Decision;
 import io.camunda.zeebe.client.api.response.DeploymentEvent;
 import io.camunda.zeebe.client.api.response.Process;
 import io.camunda.zeebe.client.api.response.ProcessInstanceEvent;
@@ -33,23 +34,39 @@ public class ZeebeWorkflowEngineAdapter implements WorkflowEngine {
     private final ZeebeClient zeebeClient;
 
     @Override
-    public DeployedWorkflowDefinition deploy(byte[] bpmnBytes, String resourceName) {
+    public DeployedWorkflowDefinition deploy(byte[] resourceBytes, String resourceName) {
         DeploymentEvent event = zeebeClient.newDeployResourceCommand()
-                .addResourceBytes(bpmnBytes, resourceName)
+                .addResourceBytes(resourceBytes, resourceName)
                 .send()
                 .join();
 
-        Process process = event.getProcesses().get(0);
-        log.info("Deployed process '{}' version {} (processDefinitionKey={})",
-                process.getBpmnProcessId(),
-                process.getVersion(),
-                process.getProcessDefinitionKey());
+        if (!event.getProcesses().isEmpty()) {
+            Process process = event.getProcesses().get(0);
+            log.info("Deployed process '{}' version {} (processDefinitionKey={})",
+                    process.getBpmnProcessId(),
+                    process.getVersion(),
+                    process.getProcessDefinitionKey());
+
+            return new DeployedWorkflowDefinition(
+                    process.getBpmnProcessId(),
+                    process.getProcessDefinitionKey(),
+                    process.getVersion(),
+                    process.getResourceName()
+            );
+        }
+
+        // DMN-only resource: no BPMN process is deployed, the decisions are.
+        Decision decision = event.getDecisions().get(0);
+        log.info("Deployed decision '{}' version {} (decisionKey={})",
+                decision.getDmnDecisionId(),
+                decision.getVersion(),
+                decision.getDecisionKey());
 
         return new DeployedWorkflowDefinition(
-                process.getBpmnProcessId(),
-                process.getProcessDefinitionKey(),
-                process.getVersion(),
-                process.getResourceName()
+                decision.getDmnDecisionId(),
+                decision.getDecisionKey(),
+                decision.getVersion(),
+                resourceName
         );
     }
 

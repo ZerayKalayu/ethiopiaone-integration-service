@@ -29,7 +29,7 @@ Business Registration Process
       <bpmn:incoming>Flow_2</bpmn:incoming>
       <bpmn:outgoing>Flow_3</bpmn:outgoing>
     </bpmn:serviceTask>
-    <bpmn:exclusiveGateway id="ExclusiveGateway_1" name="Business Type?">
+<bpmn:exclusiveGateway id="ExclusiveGateway_1" name="Business Type?">
       <bpmn:incoming>Flow_3</bpmn:incoming>
       <bpmn:outgoing>Flow_6a</bpmn:outgoing>
       <bpmn:outgoing>Flow_6b</bpmn:outgoing>
@@ -56,10 +56,14 @@ Business Registration Process
       <bpmn:incoming>Flow_6c</bpmn:incoming>
       <bpmn:outgoing>Flow_7c</bpmn:outgoing>
     </bpmn:serviceTask>
-    <bpmn:parallelGateway id="ParallelGateway_1" name="Fork">
+    <bpmn:exclusiveGateway id="Gateway_PreFork" name="Route to Checks">
       <bpmn:incoming>Flow_7a</bpmn:incoming>
       <bpmn:incoming>Flow_7b</bpmn:incoming>
       <bpmn:incoming>Flow_7c</bpmn:incoming>
+      <bpmn:outgoing>Flow_7</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:parallelGateway id="ParallelGateway_1" name="Fork">
+      <bpmn:incoming>Flow_7</bpmn:incoming>
       <bpmn:outgoing>Flow_8a</bpmn:outgoing>
       <bpmn:outgoing>Flow_8b</bpmn:outgoing>
     </bpmn:parallelGateway>
@@ -90,8 +94,15 @@ Business Registration Process
       <bpmn:incoming>Flow_10</bpmn:incoming>
       <bpmn:outgoing>Flow_11</bpmn:outgoing>
     </bpmn:userTask>
-    <bpmn:exclusiveGateway id="ExclusiveGateway_2" name="Decision?">
+    <bpmn:businessRuleTask id="BusinessRuleTask_Eligibility" name="Check Eligibility">
+      <bpmn:extensionElements>
+        <zeebe:calledDecision decisionId="businessEligibility" resultVariable="decision" />
+      </bpmn:extensionElements>
       <bpmn:incoming>Flow_11</bpmn:incoming>
+      <bpmn:outgoing>Flow_11b</bpmn:outgoing>
+    </bpmn:businessRuleTask>
+    <bpmn:exclusiveGateway id="ExclusiveGateway_2" name="Decision?">
+      <bpmn:incoming>Flow_11b</bpmn:incoming>
       <bpmn:outgoing>Flow_12</bpmn:outgoing>
       <bpmn:outgoing>Flow_12b</bpmn:outgoing>
     </bpmn:exclusiveGateway>
@@ -156,7 +167,8 @@ Business Registration Process
     <bpmn:sequenceFlow id="Flow_9a" sourceRef="ServiceTask_5" targetRef="ParallelGateway_2" />
     <bpmn:sequenceFlow id="Flow_9b" sourceRef="ServiceTask_6" targetRef="ParallelGateway_2" />
     <bpmn:sequenceFlow id="Flow_10" sourceRef="ParallelGateway_2" targetRef="UserTask_2" />
-    <bpmn:sequenceFlow id="Flow_11" sourceRef="UserTask_2" targetRef="ExclusiveGateway_2" />
+    <bpmn:sequenceFlow id="Flow_11" sourceRef="UserTask_2" targetRef="BusinessRuleTask_Eligibility" />
+    <bpmn:sequenceFlow id="Flow_11b" sourceRef="BusinessRuleTask_Eligibility" targetRef="ExclusiveGateway_2" />
     <bpmn:sequenceFlow id="Flow_12" name="Approved" sourceRef="ExclusiveGateway_2" targetRef="ServiceTask_7">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=decision = "approved"</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
@@ -220,6 +232,12 @@ Business Registration Process
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="_BPMNShape_UserTask_2" bpmnElement="UserTask_2">
         <dc:Bounds x="1190" y="150" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="_BPMNShape_BusinessRuleTask_Eligibility" bpmnElement="BusinessRuleTask_Eligibility">
+        <dc:Bounds x="1296" y="165" width="44" height="52" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1284" y="222" width="68" height="14" />
+        </bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="_BPMNShape_ExclusiveGateway_2" bpmnElement="ExclusiveGateway_2" isMarkerVisible="true">
         <dc:Bounds x="1345" y="165" width="50" height="50" />
@@ -289,7 +307,7 @@ Business Registration Process
           <dc:Bounds x="567" y="257" width="57" height="14" />
         </bpmndi:BPMNLabel>
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="BPMNEdge_Flow_7a" bpmnElement="Flow_7a">
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_7" bpmnElement="Flow_7">
         <di:waypoint x="770" y="118" />
         <di:waypoint x="825" y="193" />
       </bpmndi:BPMNEdge>
@@ -327,6 +345,13 @@ Business Registration Process
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="BPMNEdge_Flow_11" bpmnElement="Flow_11">
         <di:waypoint x="1290" y="190" />
+        <di:waypoint x="1296" y="190" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1284" y="160" width="0" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BPMNEdge_Flow_11b" bpmnElement="Flow_11b">
+        <di:waypoint x="1340" y="190" />
         <di:waypoint x="1345" y="190" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="BPMNEdge_Flow_12" bpmnElement="Flow_12">

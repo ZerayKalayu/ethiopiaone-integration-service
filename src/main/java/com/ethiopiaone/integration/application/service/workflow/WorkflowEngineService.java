@@ -22,8 +22,22 @@ public class WorkflowEngineService {
     private final ProcessDefinitionMetadataService processDefinitionMetadataService;
 
     @Transactional
-    public WorkflowDefinition deploy(byte[] bpmnBytes, String resourceName) {
-        DeployedWorkflowDefinition deployed = workflowEngine.deploy(bpmnBytes, resourceName);
+    public WorkflowDefinition deploy(byte[] resourceBytes, String resourceName) {
+        DeployedWorkflowDefinition deployed = workflowEngine.deploy(resourceBytes, resourceName);
+
+        // DMN resources carry no BPMN process (no user tasks, no engine process
+        // mirror), so they register nothing in the definition/metadata tables.
+        // Return a transient acknowledgement, keeping the deploy flow uniform.
+        if (isDecisionResource(resourceName)) {
+            log.info("Auto-deployed decision '{}' (version={}, decisionKey={})",
+                    deployed.bpmnProcessId(), deployed.version(), deployed.processDefinitionKey());
+            return WorkflowDefinition.builder()
+                    .bpmnProcessId(deployed.bpmnProcessId())
+                    .processDefinitionKey(deployed.processDefinitionKey())
+                    .version(deployed.version())
+                    .resourceName(deployed.resourceName())
+                    .build();
+        }
 
         // Idempotent re-deploy: the broker assigns the same processDefinitionKey when the
         // BPMN is unchanged (e.g. after the broker restarted and the local mirror was kept).
@@ -34,7 +48,7 @@ public class WorkflowEngineService {
         // Register per-user-task metadata discovered from the model. Additive; a process
         // without discoverable metadata (e.g. passport) simply records nothing.
         processDefinitionMetadataService.register(
-                bpmnBytes,
+                resourceBytes,
                 deployed.bpmnProcessId(),
                 deployed.processDefinitionKey(),
                 deployed.version(),
@@ -43,6 +57,10 @@ public class WorkflowEngineService {
         );
 
         return definition;
+    }
+
+    private boolean isDecisionResource(String resourceName) {
+        return resourceName != null && resourceName.toLowerCase().endsWith(".dmn");
     }
 
     private WorkflowDefinition persist(DeployedWorkflowDefinition deployed) {

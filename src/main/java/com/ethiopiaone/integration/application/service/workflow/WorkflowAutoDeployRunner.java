@@ -64,10 +64,10 @@ public class WorkflowAutoDeployRunner implements ApplicationRunner {
                         : resourceLocation;
                 WorkflowDefinition definition =
                         workflowEngineService.deploy(in.readAllBytes(), resourceName);
-                log.info("Auto-deployed process '{}' version {} (processDefinitionKey={})",
+                log.info("Auto-deployed resource '{}' (key={}, version={})",
                         definition.getBpmnProcessId(),
-                        definition.getVersion(),
-                        definition.getProcessDefinitionKey());
+                        definition.getProcessDefinitionKey(),
+                        definition.getVersion());
                 return;
             } catch (Exception ex) {
                 lastFailure = ex;
