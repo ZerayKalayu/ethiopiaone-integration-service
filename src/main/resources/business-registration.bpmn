@@ -16,6 +16,7 @@ Business Registration Process
     </bpmn:startEvent>
     <bpmn:userTask id="UserTask_SubmitApplication" name="Submit Business Registration Application">
       <bpmn:extensionElements>
+        <zeebe:userTask />
         <zeebe:assignmentDefinition candidateGroups="RECEPTIONIST" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_1</bpmn:incoming>
@@ -83,6 +84,7 @@ Business Registration Process
     </bpmn:parallelGateway>
     <bpmn:userTask id="UserTask_2" name="Final Approval">
       <bpmn:extensionElements>
+        <zeebe:userTask />
         <zeebe:assignmentDefinition candidateGroups="SUPERVISOR" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_10</bpmn:incoming>

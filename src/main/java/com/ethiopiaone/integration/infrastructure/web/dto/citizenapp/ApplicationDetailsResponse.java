@@ -27,6 +27,12 @@ public record ApplicationDetailsResponse(
 
         LocalDateTime submittedAt,
 
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+
+        String correctionRequestedBy,
+        LocalDateTime correctionRequestedAt,
+        String correctionMessage,
+        Integer correctionCount,
+        Integer maxCorrections
 
 ) {}

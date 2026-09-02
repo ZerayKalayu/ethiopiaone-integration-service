@@ -54,6 +54,7 @@ public class CitizenWorkflowOrchestrationService {
     private final WorkflowProperties workflowProperties;
     private final WorkflowWebMapper webMapper;
     private final TaskNotificationService taskNotificationService;
+    private final FormSchemaService formSchemaService;
 
     /**
      * Resolves the BPMN process for the application, starts a new process
@@ -71,6 +72,15 @@ public class CitizenWorkflowOrchestrationService {
                     application.getApplicationNumber());
             return application;
         }
+
+        // Schema-driven validation of the submitted service form data before
+        // starting the process instance. Relaxed (no-op) when no schema is
+        // configured for the service.
+        formSchemaService.validateServiceFormData(
+                application.getServiceId(),
+                application.getServiceCategory(),
+                application.getServiceFormData()
+        );
 
         Map<String, Object> variables = buildProcessVariables(application);
 
@@ -527,6 +537,18 @@ public class CitizenWorkflowOrchestrationService {
             variables.put("phoneNumber", application.getApplicantInfo().phoneNumber());
         }
 
+        // Schema-driven expansion: validated service form data is expanded into
+        // typed process variables per the service catalog's form schema /
+        // variable mapping, instead of a raw dump under a single "formData" key.
+        Map<String, Object> serviceVars = formSchemaService.buildServiceVariables(
+                application.getServiceId(),
+                application.getServiceCategory(),
+                application.getServiceFormData()
+        );
+        variables.putAll(serviceVars);
+
+        // Backward-compatible raw payload for services/workflows that consume
+        // the full form as a single variable (non-schema services).
         if (application.getServiceFormData() != null) {
             variables.put("formData", new ArrayList<>(List.of(application.getServiceFormData())));
         }

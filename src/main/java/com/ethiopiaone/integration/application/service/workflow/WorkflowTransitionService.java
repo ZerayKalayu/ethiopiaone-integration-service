@@ -118,6 +118,19 @@ public class WorkflowTransitionService {
 
                         transition(
 
+                                WorkflowAction.RETURN_FOR_CORRECTION,
+                                "Return for Correction",
+                                ApplicationStatus.INFORMATION_REQUESTED,
+                                WorkflowStep.DOCUMENT_VERIFICATION,
+                                WorkflowOutcome.RETURNED,
+                                "warning",
+                                true,
+                                "Return documents for correction?"
+
+                        ),
+
+                        transition(
+
                                 WorkflowAction.REJECT,
                                 "Reject Documents",
                                 ApplicationStatus.REJECTED,
@@ -143,6 +156,19 @@ public class WorkflowTransitionService {
                                 "success",
                                 false,
                                 "Payment confirmed?"
+
+                        ),
+
+                        transition(
+
+                                WorkflowAction.RETURN_FOR_CORRECTION,
+                                "Return for Correction",
+                                ApplicationStatus.INFORMATION_REQUESTED,
+                                WorkflowStep.PAYMENT,
+                                WorkflowOutcome.RETURNED,
+                                "warning",
+                                true,
+                                "Return payment for correction?"
 
                         ),
 
@@ -178,6 +204,19 @@ public class WorkflowTransitionService {
 
                         transition(
 
+                                WorkflowAction.RETURN_FOR_CORRECTION,
+                                "Return for Correction",
+                                ApplicationStatus.INFORMATION_REQUESTED,
+                                WorkflowStep.SUPERVISOR_REVIEW,
+                                WorkflowOutcome.RETURNED,
+                                "warning",
+                                true,
+                                "Return application for correction?"
+
+                        ),
+
+                        transition(
+
                                 WorkflowAction.REJECT,
                                 "Reject",
                                 ApplicationStatus.REJECTED,
@@ -207,6 +246,23 @@ public class WorkflowTransitionService {
                 default -> List.of();
 
             };
+
+            case INFORMATION_REQUESTED -> List.of(
+
+                    transition(
+
+                            WorkflowAction.RESUBMIT,
+                            "Resubmit Application",
+                            ApplicationStatus.UNDER_REVIEW,
+                            WorkflowStep.DOCUMENT_VERIFICATION,
+                            WorkflowOutcome.STARTED,
+                            "primary",
+                            false,
+                            "Citizen resubmitted. Re-enter review?"
+
+                    )
+
+            );
 
             case APPROVED -> List.of(
 

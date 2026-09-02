@@ -8,6 +8,10 @@ public enum WorkflowAction {
 
     RETURN_TO_CITIZEN,
 
+    RETURN_FOR_CORRECTION,
+
+    RESUBMIT,
+
     SEND_TO_PAYMENT,
 
     PAYMENT_CONFIRMED,

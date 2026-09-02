@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
+import java.util.UUID;
 
 @Slf4j
 @Service
@@ -51,7 +52,10 @@ public class MinioStorageService {
         }
     }
 
-    // ── Upload MultipartFile (generates objectName = UUID-filename) ────────────
+    // ── Upload MultipartFile (generates namespaced objectName) ─────────────────
+    // Object layout: {bucket}/applications/{applicationId}/{UUID}-filename
+    // Local/demo path only; in production the citizen portal owns the file and
+    // EthiopiaOne stores just a reference (see downloadFromSource).
 
     public String uploadMultipartFile(
             String applicationId,
@@ -60,6 +64,8 @@ public class MinioStorageService {
         String objectName =
                 "applications/"
                         + applicationId
+                        + "/"
+                        + UUID.randomUUID()
                         + "-"
                         + file.getOriginalFilename();
 
@@ -95,6 +101,37 @@ public class MinioStorageService {
                     objectName, ex.getMessage());
             throw new RuntimeException(
                     "Failed to download file: " + objectName, ex);
+        }
+    }
+
+    // ── Download from an explicit source endpoint/bucket (remote MiniIO) ───────
+    // Real-world path: a citizen uploads to the remote citizen portal's own object
+    // store; EthiopiaOne stores only a reference and fetches the object on demand.
+    // Builds a short-lived client bound to the supplied endpoint rather than
+    // EthiopiaOne's own store.
+
+    public InputStream downloadFromSource(
+            String endpoint,
+            String bucket,
+            String objectName
+    ) {
+        try {
+            MinioClient sourceClient = MinioClient.builder()
+                    .endpoint(endpoint)
+                    .credentials(properties.getAccessKey(), properties.getSecretKey())
+                    .build();
+
+            return sourceClient.getObject(
+                    GetObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(objectName)
+                            .build()
+            );
+        } catch (Exception ex) {
+            log.error("Remote download failed: endpoint={} bucket={} object={} error={}",
+                    endpoint, bucket, objectName, ex.getMessage());
+            throw new RuntimeException(
+                    "Failed to download remote file: " + objectName, ex);
         }
     }
 

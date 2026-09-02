@@ -72,4 +72,60 @@ public class TaskNotificationService {
         log.info("Task assignment notification sent to {} user(s) with role '{}' for application {}",
                 users.size(), workflowRole, applicationNumber);
     }
+
+    /**
+     * Emails the citizen that their application has been sent back for
+     * correction. Includes the officer's reason, the current return count and
+     * the cap so they know how many chances remain.
+     */
+    public void notifyCorrectionRequested(
+            String applicationNumber,
+            String correctionReason,
+            String correctionStep,
+            int correctionCount,
+            int maxCorrections
+    ) {
+        CitizenApplication app = citizenApplicationRepository
+                .findByApplicationNumber(applicationNumber)
+                .orElse(null);
+        if (app == null || app.getApplicantInfo() == null) {
+            log.warn("Cannot send correction email for {} - application/applicant missing", applicationNumber);
+            return;
+        }
+
+        String toEmail = app.getApplicantInfo().email();
+        if (toEmail == null || toEmail.isBlank()) {
+            toEmail = lookupCitizenEmail(applicationNumber);
+        }
+        if (toEmail == null || toEmail.isBlank()) {
+            log.warn("No applicant email to notify for correction on {}", applicationNumber);
+            return;
+        }
+
+        emailNotificationService.sendApplicationEmail(
+                toEmail,
+                emailProperties.getCorrectionRequestedSubject(),
+                "correction-requested",
+                Map.of(
+                        "fullName", app.getApplicantInfo().fullName() != null
+                                ? app.getApplicantInfo().fullName() : "Applicant",
+                        "applicationNumber", applicationNumber,
+                        "serviceName", app.getServiceName() != null ? app.getServiceName() : "",
+                        "correctionStep", correctionStep != null ? correctionStep : "",
+                        "correctionReason", correctionReason != null ? correctionReason : "",
+                        "correctionCount", correctionCount,
+                        "maxCorrections", maxCorrections
+                )
+        );
+
+        log.info("Correction requested email sent to '{}' for application {}",
+                toEmail, applicationNumber);
+    }
+
+    private String lookupCitizenEmail(String applicationNumber) {
+        return citizenApplicationRepository.findByApplicationNumber(applicationNumber)
+                .filter(app -> app.getApplicantInfo() != null)
+                .map(app -> app.getApplicantInfo().email())
+                .orElse(null);
+    }
 }
