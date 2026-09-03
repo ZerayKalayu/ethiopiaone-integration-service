@@ -1,6 +1,7 @@
 package com.ethiopiaone.integration.infrastructure.web.controller.workflow;
 
 import com.ethiopiaone.integration.application.service.workflow.WorkflowEngineService;
+import com.ethiopiaone.integration.application.service.workflow.ProcessDefinitionCaptureService;
 import com.ethiopiaone.integration.application.service.workflow.ProcessDefinitionMetadataService;
 import com.ethiopiaone.integration.domain.model.WorkflowDefinition;
 import com.ethiopiaone.integration.infrastructure.persistence.entity.ProcessDefinitionMetadataJpaEntity;
@@ -27,6 +28,7 @@ public class WorkflowDeploymentController {
     private final WorkflowEngineService workflowEngineService;
     private final ProcessDefinitionMetadataService processDefinitionMetadataService;
     private final WorkflowWebMapper mapper;
+    private final ProcessDefinitionCaptureService processDefinitionCaptureService;
 
     @PostMapping(value = "/deploy", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<WorkflowDefinitionResponse> deploy(
@@ -45,6 +47,26 @@ public class WorkflowDeploymentController {
         return ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(mapper.toDefinitionResponse(definition));
+    }
+
+    /**
+     * Captures process definitions that were deployed to the engine externally
+     * (e.g. by a client via Camunda Operate / Modeler) into the local mirror,
+     * optionally auto-binding them to a service.
+     */
+    @PostMapping("/sync")
+    public ResponseEntity<Map<String, Object>> sync() {
+        int captured = processDefinitionCaptureService.sync();
+        return ResponseEntity.ok(Map.of("captured", captured));
+    }
+
+    /**
+     * Dry-run: lists engine process definitions that are not yet locally
+     * captured. Useful to preview what a {@code POST /sync} would do.
+     */
+    @GetMapping("/pending")
+    public ResponseEntity<List<?>> pending() {
+        return ResponseEntity.ok(processDefinitionCaptureService.pending());
     }
 
     @GetMapping

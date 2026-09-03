@@ -230,6 +230,19 @@ ethiopiaone:
       Activity_1272mt7: REVIEWER
       Activity_0pay001: PAYMENT_OFFICER
       Activity_0l9am06: SUPERVISOR
+    # Auto-capture of process definitions deployed to the engine externally
+    # (e.g. by a client via Camunda Operate / Modeler). When enabled, a
+    # @Scheduled job polls the Camunda REST API and mirrors new definitions
+    # into workflow_definition + metadata, optionally auto-binding them to a
+    # service so citizens can trigger them. A manual POST
+    # /api/v1/workflows/definitions/sync works regardless of the enabled flag.
+    definition-sync:
+      enabled: ${ETHIOPIAONE_WORKFLOW_DEFINITION_SYNC_ENABLED:false}
+      interval-ms: ${ETHIOPIAONE_WORKFLOW_DEFINITION_SYNC_INTERVAL_MS:60000}
+      auto-bind: ${ETHIOPIAONE_WORKFLOW_DEFINITION_SYNC_AUTO_BIND:true}
+      base-url: ${CAMUNDA_REST_URL:http://camunda:8080}
+      username: ${CAMUNDA_CLIENT_AUTH_USERNAME:demo}
+      password: ${CAMUNDA_CLIENT_AUTH_PASSWORD:demo}
     # user-workflow-roles is now DB-backed (user_workflow_roles table via V19).
     # YAML fallback kept for emergency use — DB is primary source of truth.
     user-workflow-roles:

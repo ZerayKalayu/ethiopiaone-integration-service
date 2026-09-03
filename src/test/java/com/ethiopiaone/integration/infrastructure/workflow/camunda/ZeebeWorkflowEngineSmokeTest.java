@@ -1,5 +1,6 @@
 package com.ethiopiaone.integration.infrastructure.workflow.camunda;
 
+import com.ethiopiaone.integration.application.service.workflow.DefinitionSyncProperties;
 import com.ethiopiaone.integration.domain.model.DeployedWorkflowDefinition;
 import com.ethiopiaone.integration.domain.model.EngineUserTask;
 import com.ethiopiaone.integration.domain.model.StartedWorkflowInstance;
@@ -51,7 +52,12 @@ class ZeebeWorkflowEngineSmokeTest {
                 .usePlaintext()
                 .build()) {
 
-            ZeebeWorkflowEngineAdapter engine = new ZeebeWorkflowEngineAdapter(client);
+            DefinitionSyncProperties syncProperties = new DefinitionSyncProperties();
+            syncProperties.setBaseUrl(restAddress);
+            syncProperties.setUsername(username);
+            syncProperties.setPassword(password);
+            ZeebeWorkflowEngineAdapter engine =
+                    new ZeebeWorkflowEngineAdapter(client, syncProperties);
 
             byte[] bpmn = new ClassPathResource(BPMN_RESOURCE).getInputStream().readAllBytes();
             DeployedWorkflowDefinition deployed = engine.deploy(bpmn, BPMN_RESOURCE);

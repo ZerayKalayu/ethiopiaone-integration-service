@@ -71,6 +71,7 @@ services:
       # ───────── Workflow auto-deploy ─────────
       ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_ENABLED: "true"
       ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_RESOURCE: "classpath:passport-process-new.bpmn"
+      ETHIOPIAONE_WORKFLOW_DEFINITION_SYNC_ENABLED: "true"
 
     depends_on:
       ethiopia-one-postgres:
