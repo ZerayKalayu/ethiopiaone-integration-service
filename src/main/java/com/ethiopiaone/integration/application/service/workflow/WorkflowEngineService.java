@@ -20,6 +20,7 @@ public class WorkflowEngineService {
     private final WorkflowEngine workflowEngine;
     private final WorkflowDefinitionRepository definitionRepository;
     private final ProcessDefinitionMetadataService processDefinitionMetadataService;
+    private final ServiceAutoBindingService autoBindingService;
 
     @Transactional
     public WorkflowDefinition deploy(byte[] resourceBytes, String resourceName) {
@@ -55,6 +56,10 @@ public class WorkflowEngineService {
                 deployed.resourceName(),
                 null
         );
+
+        // Make the process invokable through the citizen-application path by
+        // creating a service_workflow_binding, matching the capture flow.
+        autoBindingService.autoBind(deployed.bpmnProcessId(), deployed.processDefinitionKey());
 
         return definition;
     }
