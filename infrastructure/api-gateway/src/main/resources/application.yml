@@ -1,0 +1,41 @@
+spring:
+  application:
+    name: api-gateway
+
+  config:
+    import: configserver:http://config-server:8888
+
+  main:
+    web-application-type: reactive   # IMPORTANT for Spring Cloud Gateway
+# spring:
+#   application:
+#     name: api-gateway
+
+#   config:
+#     import: configserver:http://config-server:8888   # removed optional:
+
+#   cloud:
+#     config:
+#       uri: http://config-server:8888
+#       fail-fast: true                                # fail if config-server unreachable
+#       retry:
+#         max-attempts: 6
+#         initial-interval: 3000
+#         multiplier: 1.5
+#         max-interval: 15000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,refresh
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    org.springframework.cloud.config: DEBUG
+    org.springframework.boot.context.config: DEBUG
+    org.springframework.cloud.gateway: DEBUG
+    org.springframework.security: DEBUG

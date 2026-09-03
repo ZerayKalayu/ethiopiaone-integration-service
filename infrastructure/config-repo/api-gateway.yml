@@ -1,0 +1,94 @@
+server:
+  port: 8080
+  netty:
+    max-initial-line-length: 65536
+    max-header-size: 65536
+
+spring:
+  application:
+    name: api-gateway
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8090/realms/ethiopia-one
+          jwk-set-uri: http://keycloak:8080/realms/ethiopia-one/protocol/openid-connect/certs
+
+  cloud:
+    gateway:
+      discovery:
+        locator:
+          enabled: true
+          lower-case-service-id: true
+
+      routes:
+        # =========================
+        # INTEGRATION SERVICE API ROUTES (specific paths first)
+        # =========================
+        - id: integration-service-citizen-apps
+          uri: lb://ETHIOPIAONE-INTEGRATION-SERVICE
+          predicates:
+            - Path=/api/v1/citizen-applications/**
+          filters:
+            - StripPrefix=0
+
+        - id: integration-service-workflows
+          uri: lb://ETHIOPIAONE-INTEGRATION-SERVICE
+          predicates:
+            - Path=/api/v1/workflows/**
+          filters:
+            - StripPrefix=0
+
+        - id: integration-service-auth
+          uri: lb://ETHIOPIAONE-INTEGRATION-SERVICE
+          predicates:
+            - Path=/api/v1/auth/**
+          filters:
+            - StripPrefix=0
+
+        - id: integration-service-admin
+          uri: lb://ETHIOPIAONE-INTEGRATION-SERVICE
+          predicates:
+            - Path=/api/v1/admin/**
+          filters:
+            - StripPrefix=0
+
+        # =========================
+        # SERVICE-CATALOG API ROUTE (catch-all for other /api/v1/**)
+        # =========================
+        - id: service-catalog
+          uri: lb://SERVICE-CATALOG
+          predicates:
+            - Path=/api/v1/**
+          filters:
+            - StripPrefix=0
+
+        # =========================
+        # OPENAPI DOCS
+        # =========================
+        - id: integration-service-docs
+          uri: lb://ETHIOPIAONE-INTEGRATION-SERVICE
+          predicates:
+            - Path=/v3/api-docs/integration-service
+          filters:
+            - SetPath=/v3/api-docs
+            - RemoveRequestHeader=Authorization
+
+        - id: service-catalog-docs
+          uri: lb://SERVICE-CATALOG
+          predicates:
+            - Path=/v3/api-docs/service-catalog
+          filters:
+            - SetPath=/v3/api-docs
+            - RemoveRequestHeader=Authorization
+
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://discovery-server:8761/eureka/
+
+logging:
+  level:
+    org.springframework.security: DEBUG

@@ -1,0 +1,124 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: service-catalog
+
+  datasource:
+    url: jdbc:postgresql://postgres:5432/service_catalog_db
+    username: postgres
+    password: postgres
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+  rabbitmq:
+    host: rabbitmq
+    port: 5672
+    username: rabbit_user
+    password: rabbit_pass
+    virtual-host: ethiopia_vhost
+  
+  data:
+    redis:
+      host: redis
+      port: 6379
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8090/realms/ethiopia-one
+          jwk-set-uri: http://keycloak:8080/realms/ethiopia-one/protocol/openid-connect/certs
+
+  # ── OpenFeign ──────────────────────────────────────────────────────────────
+  cloud:
+    openfeign:
+      circuitbreaker:
+        enabled: true
+      client:
+        config:
+          # Calls eth1-integration-service
+          # name must match spring.application.name in eth1-integration-service
+          ethiopiaone-integration-service:
+            connect-timeout: 5000
+            read-timeout: 10000
+            logger-level: BASIC
+  # config-repo/service-catalog.yml  (additions only)
+
+  # ── Keycloak M2M (client credentials for service-catalog) ────────────────────
+  keycloak:
+    token-uri: http://${KEYCLOAK_HOST:keycloak}:8080/realms/ethiopia-one/protocol/openid-connect/token
+    client-id: ${KEYCLOAK_CLIENT_ID:service-catalog-client}
+    client-secret: ${KEYCLOAK_CLIENT_SECRET}    # injected from env var
+
+  # ── Integration Service API Key ───────────────────────────────────────────────
+  integration:
+    INTEGRATION_SERVICE_API_KEY: eth1_test_cWYHWjmQwzbwK1ivlBraunYizbQqGgIa     # injected from env var — never hardcoded
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://discovery-server:8761/eureka/
+  instance:
+    prefer-ip-address: true
+
+management:
+  health:
+    rabbit:
+      enabled: true
+    redis:
+      enabled: false
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+gateway:
+  url: http://api-gateway:8080
+
+services:
+  file-storage-service:
+    url: http://file-storage-service:8080
+  office-service:
+    url: http://office-service:8080
+
+rabbitmq:
+  exchanges:
+    service-catalog: service-catalog-exchange
+    office: office-exchange
+    category: category-exchange
+    user: user-exchange
+  queues:
+    service-events: service-events-queue
+    office-updated: office-updated-queue
+    category-updated: category-updated-queue
+    user-role-changed: user-role-changed-queue
+  routing-keys:
+    service-created: service.created
+    service-updated: service.updated
+    service-published: service.published
+    service-disabled: service.disabled
+    office-updated: office.updated
+    category-updated: category.updated
+    user-role-changed: user.role.changed
+
+
+scheduling:
+  draft-cleanup-cron: "0 0 0 * * *"
+  integration-poll-interval: 300000
+  sla-check-interval: 3600000

@@ -1,5 +1,7 @@
 # src/main/resources/application-docker.yml
 spring:
+  config:
+    import: optional:configserver:http://config-server:8888
   mail:
     host: mailhog
     port: 1025
