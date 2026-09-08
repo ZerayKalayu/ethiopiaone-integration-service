@@ -119,6 +119,18 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.NOT_FOUND, ex.getMessage());
     }
 
+    @ExceptionHandler(CatalogNotFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleCatalogNotFound(
+            CatalogNotFoundException ex) {
+        return error(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(CatalogValidationException.class)
+    public ResponseEntity<Map<String, Object>> handleCatalogValidation(
+            CatalogValidationException ex) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
     @ExceptionHandler(InsufficientWorkflowRoleException.class)
     public ResponseEntity<Map<String, Object>> handleInsufficientRole(
             InsufficientWorkflowRoleException ex) {

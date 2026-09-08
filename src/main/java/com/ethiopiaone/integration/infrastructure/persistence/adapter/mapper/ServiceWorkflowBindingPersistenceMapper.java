@@ -18,6 +18,7 @@ public class ServiceWorkflowBindingPersistenceMapper {
                 .bpmnProcessId(domain.getBpmnProcessId())
                 .processDefinitionKey(domain.getProcessDefinitionKey())
                 .active(domain.isActive())
+                .lifecycleStatus(domain.getLifecycleStatus() != null ? domain.getLifecycleStatus() : "ACTIVE")
                 .createdAt(domain.getCreatedAt())
                 .updatedAt(domain.getUpdatedAt())
                 .build();
@@ -32,6 +33,7 @@ public class ServiceWorkflowBindingPersistenceMapper {
                 .bpmnProcessId(entity.getBpmnProcessId())
                 .processDefinitionKey(entity.getProcessDefinitionKey())
                 .active(entity.isActive())
+                .lifecycleStatus(entity.getLifecycleStatus())
                 .createdAt(entity.getCreatedAt())
                 .updatedAt(entity.getUpdatedAt())
                 .build();

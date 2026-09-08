@@ -45,6 +45,9 @@ public class ServiceWorkflowBindingJpaEntity {
     @Column(name = "active", nullable = false)
     private boolean active;
 
+    @Column(name = "lifecycle_status", nullable = false, length = 20)
+    private String lifecycleStatus;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false, nullable = false)
     private LocalDateTime createdAt;

@@ -22,6 +22,7 @@ public class ServiceWorkflowBinding {
     private String bpmnProcessId;
     private Long processDefinitionKey;
     private boolean active;
+    private String lifecycleStatus;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

@@ -80,6 +80,32 @@ public class ProcessDefinitionMetadataService {
         return repository.findAll();
     }
 
+    @Transactional(readOnly = true)
+    public List<String> listDistinctProcessIds() {
+        return repository.findDistinctBpmnProcessIds();
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<ProcessDefinitionMetadataJpaEntity> findLatestVersion(String bpmnProcessId) {
+        return repository.findTopByBpmnProcessIdOrderByVersionDesc(bpmnProcessId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProcessDefinitionMetadataJpaEntity> listByBpmnProcessIdAndVersion(
+            String bpmnProcessId, int version) {
+        return repository.findByBpmnProcessIdAndVersion(bpmnProcessId, version);
+    }
+
+    @Transactional
+    public void updateDeploymentStatus(String bpmnProcessId, String status) {
+        List<ProcessDefinitionMetadataJpaEntity> rows = repository.findByBpmnProcessId(bpmnProcessId);
+        for (ProcessDefinitionMetadataJpaEntity row : rows) {
+            row.setDeploymentStatus(status);
+        }
+        repository.flush();
+        log.info("Updated deployment status to '{}' for process '{}'", status, bpmnProcessId);
+    }
+
     private Optional<ProcessDefinitionMetadataJpaEntity> latestByElementId(String elementId) {
         List<ProcessDefinitionMetadataJpaEntity> rows = repository.findByElementId(elementId);
         if (rows.isEmpty()) {
@@ -108,6 +134,7 @@ public class ProcessDefinitionMetadataService {
                 .formId(task.formId())
                 .resourceName(resourceName)
                 .orgId(orgId)
+                .deploymentStatus("DEPLOYED")
                 .build());
     }
 

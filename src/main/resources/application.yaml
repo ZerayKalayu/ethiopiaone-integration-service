@@ -215,6 +215,10 @@ ethiopiaone:
       - job-type: cert-generator
       - job-type: registry-api
       - job-type: doc-generator
+      - job-type: tax-intake
+      - job-type: tax-assessor
+      - job-type: tax-review
+      - job-type: tax-payment
     task-element-ids:
       Activity_1ackfqe: MARK_RECEIVED   # Receive Application
       Activity_1272mt7: VERIFY_DOCUMENTS # Review Documents

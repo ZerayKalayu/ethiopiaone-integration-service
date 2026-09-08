@@ -7,7 +7,7 @@ services:
   eth1-integration-service:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.local
     container_name: eth1-integration-service
     image: ethiopiaone/eth1-integration-service:latest
     init: true

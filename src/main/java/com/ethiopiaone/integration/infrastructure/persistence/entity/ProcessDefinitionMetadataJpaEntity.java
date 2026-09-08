@@ -59,6 +59,9 @@ public class ProcessDefinitionMetadataJpaEntity {
     @Column(name = "org_id", length = 100)
     private String orgId;
 
+    @Column(name = "deployment_status", nullable = false, length = 20)
+    private String deploymentStatus;
+
     @CreationTimestamp
     @Column(name = "deployed_at", updatable = false, nullable = false)
     private LocalDateTime deployedAt;

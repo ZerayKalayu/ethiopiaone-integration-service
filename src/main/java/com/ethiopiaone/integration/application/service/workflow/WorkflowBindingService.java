@@ -67,6 +67,8 @@ public class WorkflowBindingService {
                     .bpmnProcessId(configured.getBpmnProcessId())
                     .processDefinitionKey(binding.getProcessDefinitionKey())
                     .active(true)
+                    .lifecycleStatus(binding.getLifecycleStatus() != null
+                            ? binding.getLifecycleStatus() : "ACTIVE")
                     .createdAt(binding.getCreatedAt())
                     .updatedAt(LocalDateTime.now())
                     .build());
@@ -107,12 +109,12 @@ public class WorkflowBindingService {
             Optional<ServiceWorkflowBinding> byId =
                     bindingRepository.findByServiceId(application.getServiceId());
             if (byId.isPresent()) {
-                return byId.filter(ServiceWorkflowBinding::isActive);
+                return byId.filter(b -> b.isActive() && "ACTIVE".equals(b.getLifecycleStatus()));
             }
         }
         if (application.getServiceCategory() != null) {
             return bindingRepository.findByServiceCategory(application.getServiceCategory())
-                    .filter(ServiceWorkflowBinding::isActive);
+                    .filter(b -> b.isActive() && "ACTIVE".equals(b.getLifecycleStatus()));
         }
         return Optional.empty();
     }
@@ -134,6 +136,8 @@ public class WorkflowBindingService {
                 .bpmnProcessId(bpmnProcessId)
                 .processDefinitionKey(binding.getProcessDefinitionKey())
                 .active(true)
+                .lifecycleStatus(binding.getLifecycleStatus() != null
+                        ? binding.getLifecycleStatus() : "ACTIVE")
                 .createdAt(binding.getCreatedAt())
                 .updatedAt(LocalDateTime.now())
                 .build();
@@ -148,6 +152,23 @@ public class WorkflowBindingService {
 
     public List<ServiceWorkflowBinding> listAll() {
         return bindingRepository.findAll();
+    }
+
+    public void updateLifecycleStatus(UUID id, String lifecycleStatus) {
+        bindingRepository.findById(id).ifPresent(binding -> {
+            bindingRepository.save(ServiceWorkflowBinding.builder()
+                    .id(binding.getId())
+                    .serviceId(binding.getServiceId())
+                    .serviceName(binding.getServiceName())
+                    .serviceCategory(binding.getServiceCategory())
+                    .bpmnProcessId(binding.getBpmnProcessId())
+                    .processDefinitionKey(binding.getProcessDefinitionKey())
+                    .active(binding.isActive())
+                    .lifecycleStatus(lifecycleStatus)
+                    .createdAt(binding.getCreatedAt())
+                    .updatedAt(LocalDateTime.now())
+                    .build());
+        });
     }
 
     public void delete(UUID id) {
@@ -216,6 +237,8 @@ public class WorkflowBindingService {
                     .bpmnProcessId(bound.getBpmnProcessId())
                     .processDefinitionKey(definition.getProcessDefinitionKey())
                     .active(true)
+                    .lifecycleStatus(bound.getLifecycleStatus() != null
+                            ? bound.getLifecycleStatus() : "ACTIVE")
                     .createdAt(bound.getCreatedAt())
                     .updatedAt(LocalDateTime.now())
                     .build());
