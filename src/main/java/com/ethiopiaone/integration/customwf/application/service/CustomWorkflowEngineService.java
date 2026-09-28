@@ -1,6 +1,7 @@
 package com.ethiopiaone.integration.customwf.application.service;
 
 import com.ethiopiaone.integration.customwf.application.port.out.CustomWfDefinitionRepository;
+import com.ethiopiaone.integration.customwf.application.port.out.CustomWfDraftRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.CustomWfEventNotifier;
 import com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceTransitionRepository;
@@ -15,6 +16,7 @@ import com.ethiopiaone.integration.customwf.domain.enums.CustomWfTokenState;
 import com.ethiopiaone.integration.customwf.domain.enums.CustomWfTransitionType;
 import com.ethiopiaone.integration.customwf.domain.exception.CustomWorkflowException;
 import com.ethiopiaone.integration.customwf.domain.model.CustomWfDefinition;
+import com.ethiopiaone.integration.customwf.domain.model.CustomWfDraft;
 import com.ethiopiaone.integration.customwf.domain.model.CustomWfFlowNode;
 import com.ethiopiaone.integration.customwf.domain.model.CustomWfInstance;
 import com.ethiopiaone.integration.customwf.domain.model.CustomWfInstanceEvent;
@@ -66,6 +68,7 @@ public class CustomWorkflowEngineService {
     private final CustomWfInstanceTransitionRepository transitionRepository;
     private final BpmnDiagramLayoutEngine diagramLayoutEngine;
     private final TaskNotificationService taskNotificationService;
+    private final CustomWfDraftRepository draftRepository;
 
     // ---------- Definition lifecycle ----------
 
@@ -85,27 +88,49 @@ public class CustomWorkflowEngineService {
     }
 
     /**
-     * Saves an in-place draft of an existing definition (same row, no version
-     * bump): refreshes {@code name} + {@code bpmnXml} and re-validates by
-     * re-parsing, exactly like {@link #deploy}. Used by the modeler's "Save"
-     * button so an edit never silently increments the version.
+     * Saves the modeler's edited canvas as a working copy, in
+     * {@code custom_wf_draft} <em>only</em>.
+     *
+     * <p>A deployed {@link CustomWfDefinition} row is append-only, so an edit can
+     * never change the model that already-running instances are executing: every
+     * engine step reloads it by the id the instance recorded
+     * ({@code getModel(instance.definitionId())}), and the production adapter
+     * hands back {@code model == null}, forcing a re-parse of the stored XML.
+     * Publishing an edit is the separate {@link #deploy} step, which appends a
+     * new version.</p>
+     *
+     * <p>Returns the <em>unchanged</em> deployed definition the draft was derived
+     * from, so the caller still learns which version it branched off. Resolves the
+     * target draft as "the most recently updated draft for this definition key,
+     * or a new one" — {@code PUT /definitions/{id}} carries only a definition id,
+     * so the newest working copy for that process is the one it addresses.</p>
      */
     @Transactional
     public CustomWfDefinition saveDraft(Long definitionId, String name, String bpmnXml) {
         CustomWfDefinition existing = definitionRepository.findById(definitionId)
                 .orElseThrow(() -> new CustomWorkflowException("Definition not found: " + definitionId));
 
-        String storedXml = diagramLayoutEngine.ensureDiagram(existing.definitionKey(), bpmnXml);
-        CustomWfProcessModel model = modelParser.parse(existing.definitionKey(), storedXml);
+        String draftName = name == null || name.isBlank() ? existing.name() : name;
 
-        CustomWfDefinition draft = new CustomWfDefinition(
-                existing.id(), existing.definitionKey(),
-                name == null || name.isBlank() ? existing.name() : name,
-                existing.version(), storedXml, existing.active(), existing.deployedAt(), null);
-        draft = definitionRepository.save(draft).withModel(model);
-        log.info("Custom engine: saved draft of '{}' v{} ({} nodes, {} flows)",
-                existing.definitionKey(), existing.version(), model.nodes().size(), model.flows().size());
-        return draft;
+        // Validate before persisting so the modeler still gets immediate feedback
+        // on a canvas the engine could never run. The parsed model is discarded:
+        // only a deploy may produce one.
+        diagramLayoutEngine.ensureDiagram(existing.definitionKey(), bpmnXml);
+        modelParser.parse(existing.definitionKey(), bpmnXml);
+
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        CustomWfDraft draft = draftRepository
+                .findByDefinitionKeyOrderByUpdatedAtDesc(existing.definitionKey())
+                .stream()
+                .findFirst()
+                .map(d -> d.withContent(draftName, bpmnXml, now))
+                .orElseGet(() -> new CustomWfDraft(null, existing.definitionKey(), draftName, bpmnXml,
+                        null, null, now, now));
+        draft = draftRepository.save(draft);
+
+        log.info("Custom engine: saved draft {} of '{}' (deployed v{} untouched); "
+                + "deploy to publish a new version", draft.id(), existing.definitionKey(), existing.version());
+        return existing;
     }
 
     /**

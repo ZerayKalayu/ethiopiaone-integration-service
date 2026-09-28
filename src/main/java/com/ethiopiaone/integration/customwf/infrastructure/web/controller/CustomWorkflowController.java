@@ -166,8 +166,11 @@ public class CustomWorkflowController {
     }
 
     /**
-     * Modeler "Save draft": persists name + BPMN XML back onto the SAME
-     * definition row (no version bump, no new {@code workflow_definition} row).
+     * Modeler "Save draft": persists name + BPMN XML as a working copy in
+     * {@code custom_wf_draft} and leaves the deployed {@code custom_wf_definition}
+     * row untouched — deployed versions are immutable, so a running instance
+     * keeps executing the model it started with. Publishing an edit is the
+     * separate {@link #deployDefinition} (POST), which appends a new version.
      * The body is the modeler's current canvas export.
      */
     @PutMapping("/definitions/{id}")

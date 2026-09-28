@@ -28,6 +28,11 @@ public class CustomWfDraftAdapter implements CustomWfDraftRepository {
     }
 
     @Override
+    public List<CustomWfDraft> findByDefinitionKeyOrderByUpdatedAtDesc(String definitionKey) {
+        return repo.findByDefinitionKeyOrderByUpdatedAtDesc(definitionKey).stream().map(CustomWfDraftAdapter::toDomain).toList();
+    }
+
+    @Override
     public List<CustomWfDraft> findAll() {
         return repo.findAll().stream().map(CustomWfDraftAdapter::toDomain).toList();
     }
