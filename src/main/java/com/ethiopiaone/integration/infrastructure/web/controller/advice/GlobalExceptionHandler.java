@@ -81,6 +81,19 @@ public class GlobalExceptionHandler {
         ));
     }
 
+    @ExceptionHandler(CitizenApplicationValidationException.class)
+    public ResponseEntity<Map<String, Object>> handleCitizenApplicationValidation(
+            CitizenApplicationValidationException ex) {
+        // Schema-driven form validation failures (required/type/enum/min-max)
+        // surface as 422 with the field-level violation list.
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(Map.of(
+                "timestamp", LocalDateTime.now().toString(),
+                "applicationStatus", HttpStatus.UNPROCESSABLE_ENTITY.value(),
+                "error", "Validation Failed",
+                "violations", ex.getViolations()
+        ));
+    }
+
     @ExceptionHandler(CitizenApplicationNotFoundException.class)
     public ResponseEntity<Map<String, Object>> handleCitizenApplicationNotFound(
             CitizenApplicationNotFoundException ex) {

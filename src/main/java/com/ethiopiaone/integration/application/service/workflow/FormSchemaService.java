@@ -32,24 +32,71 @@ public class FormSchemaService {
     }
 
     /**
-     * Resolves the form schema for a service definition, matching first on
-     * serviceId then serviceCategory.
+     * Resolves the form schema for a service definition. The most precise key
+     * is the bound BPMN process id (already resolved from the workflow binding
+     * at submission time); when absent, matching falls back to serviceId then
+     * serviceCategory. When a service type is provided, a type-specific schema
+     * (typeFormSchemas) takes precedence over the base schema.
+     */
+    public Optional<FormSchema> resolveFor(
+            String bpmnProcessId,
+            java.util.UUID serviceId,
+            String serviceCategory,
+            String serviceType
+    ) {
+        if (bpmnProcessId != null) {
+            Optional<FormSchema> byProcess = workflowProperties.getProcessDefinitions().stream()
+                    .filter(p -> bpmnProcessId.equalsIgnoreCase(p.getBpmnProcessId()))
+                    .findFirst()
+                    .flatMap(def -> schemaFor(def, serviceType));
+            if (byProcess.isPresent()) {
+                return byProcess;
+            }
+        }
+        Optional<FormSchema> byService = workflowProperties.getProcessDefinitions().stream()
+                .filter(p -> serviceId != null && serviceId.equals(p.getServiceId()))
+                .findFirst()
+                .flatMap(def -> schemaFor(def, serviceType));
+        if (byService.isPresent()) {
+            return byService;
+        }
+        return workflowProperties.getProcessDefinitions().stream()
+                .filter(p -> serviceCategory != null
+                        && serviceCategory.equalsIgnoreCase(p.getServiceCategory()))
+                .findFirst()
+                .flatMap(def -> schemaFor(def, serviceType));
+    }
+
+    /**
+     * Backward-compatible overload: resolve without process id and service type.
      */
     public Optional<FormSchema> resolveFor(
             java.util.UUID serviceId,
             String serviceCategory
     ) {
-        return workflowProperties.getProcessDefinitions().stream()
-                .filter(p -> serviceId != null && serviceId.equals(p.getServiceId()))
-                .map(WorkflowProperties.ProcessDefinition::getFormSchema)
-                .filter(s -> s != null)
-                .findFirst()
-                .or(() -> workflowProperties.getProcessDefinitions().stream()
-                        .filter(p -> serviceCategory != null
-                                && serviceCategory.equalsIgnoreCase(p.getServiceCategory()))
-                        .map(WorkflowProperties.ProcessDefinition::getFormSchema)
-                        .filter(s -> s != null)
-                        .findFirst());
+        return resolveFor(null, serviceId, serviceCategory, null);
+    }
+
+    /**
+     * Picks the type-specific schema for a process definition when one matches
+     * the given (canonical uppercase) service type; otherwise the base schema.
+     */
+    private Optional<FormSchema> schemaFor(
+            WorkflowProperties.ProcessDefinition definition,
+            String serviceType
+    ) {
+        if (definition == null) {
+            return Optional.empty();
+        }
+        if (serviceType != null && definition.getTypeFormSchemas() != null
+                && !definition.getTypeFormSchemas().isEmpty()) {
+            FormSchema typed = definition.getTypeFormSchemas()
+                    .get(serviceType.trim().toUpperCase());
+            if (typed != null) {
+                return Optional.of(typed);
+            }
+        }
+        return Optional.ofNullable(definition.getFormSchema());
     }
 
     /**
@@ -58,11 +105,13 @@ public class FormSchemaService {
      * {@link CitizenApplicationValidationException} listing all violations.
      */
     public void validateServiceFormData(
+            String bpmnProcessId,
             java.util.UUID serviceId,
             String serviceCategory,
+            String serviceType,
             Map<String, Object> serviceFormData
     ) {
-        Optional<FormSchema> schema = resolveFor(serviceId, serviceCategory);
+        Optional<FormSchema> schema = resolveFor(bpmnProcessId, serviceId, serviceCategory, serviceType);
         if (schema.isEmpty()) {
             return;
         }
@@ -103,21 +152,35 @@ public class FormSchemaService {
     }
 
     /**
+     * {@link #validateServiceFormData(String, java.util.UUID, String, String, Map)}
+     * overload without process id and service type (backward compatible).
+     */
+    public void validateServiceFormData(
+            java.util.UUID serviceId,
+            String serviceCategory,
+            Map<String, Object> serviceFormData
+    ) {
+        validateServiceFormData(null, serviceId, serviceCategory, null, serviceFormData);
+    }
+
+    /**
      * Expands validated submitted form data into process variables per the
      * schema's variable mapping, coercing values to the declared types. Fields
      * not declared in the schema pass through unchanged (relaxed mode). When no
      * schema is configured, the input map is returned verbatim.
      */
     public Map<String, Object> expandToProcessVariables(
+            String bpmnProcessId,
             java.util.UUID serviceId,
             String serviceCategory,
+            String serviceType,
             Map<String, Object> serviceFormData
     ) {
         if (serviceFormData == null || serviceFormData.isEmpty()) {
             return new LinkedHashMap<>();
         }
 
-        Optional<FormSchema> schema = resolveFor(serviceId, serviceCategory);
+        Optional<FormSchema> schema = resolveFor(bpmnProcessId, serviceId, serviceCategory, serviceType);
         if (schema.isEmpty()) {
             return new LinkedHashMap<>(serviceFormData);
         }
@@ -134,16 +197,28 @@ public class FormSchemaService {
     }
 
     /**
-     * Expands validated form data into a process-typed variable map without
-     * also merging the common application metadata (applicationNumber, etc.).
-     * Convenience for callers that need only the schema-driven expansion.
+     * Builds the type-aware schema expansion for a submission. Convenience for
+     * callers that need only the schema-driven expansion.
+     */
+    public Map<String, Object> buildServiceVariables(
+            String bpmnProcessId,
+            java.util.UUID serviceId,
+            String serviceCategory,
+            String serviceType,
+            Map<String, Object> serviceFormData
+    ) {
+        return expandToProcessVariables(bpmnProcessId, serviceId, serviceCategory, serviceType, serviceFormData);
+    }
+
+    /**
+     * Backward-compatible overload without process id and service type.
      */
     public Map<String, Object> buildServiceVariables(
             java.util.UUID serviceId,
             String serviceCategory,
             Map<String, Object> serviceFormData
     ) {
-        return expandToProcessVariables(serviceId, serviceCategory, serviceFormData);
+        return expandToProcessVariables(null, serviceId, serviceCategory, null, serviceFormData);
     }
 
     private boolean isTypeValid(FormFieldDefinition field, Object value) {

@@ -1,0 +1,685 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/"
+             xmlns:dmndi="https://www.omg.org/spec/DMN/20191111/DMNDI/"
+             xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/"
+             xmlns:di="http://www.omg.org/spec/DMN/20180521/DI/"
+             id="Definitions_Passport"
+             name="EthiopiaOne Passport Decisions"
+             namespace="https://ethiopiaone.gov.et/dmn/passport"
+             exporter="EthiopiaOne"
+             exporterVersion="1.0">
+
+  <!-- ============================================================
+       INPUT DATA
+       ============================================================ -->
+
+  <inputData id="Input_ApplicantAge" name="Applicant Age">
+    <variable id="Variable_ApplicantAge" name="ApplicantAge" typeRef="number"/>
+  </inputData>
+
+  <inputData id="Input_PassportStatus" name="Passport Status">
+    <variable id="Variable_PassportStatus" name="PassportStatus" typeRef="string"/>
+  </inputData>
+
+  <inputData id="Input_NameChanged" name="Name Changed">
+    <variable id="Variable_NameChanged" name="NameChanged" typeRef="boolean"/>
+  </inputData>
+
+  <inputData id="Input_DocumentsValid" name="Required Documents Valid">
+    <variable id="Variable_DocumentsValid" name="RequiredDocumentsValid" typeRef="boolean"/>
+  </inputData>
+
+  <inputData id="Input_ParentPresent" name="Parent Present">
+    <variable id="Variable_ParentPresent" name="ParentPresent" typeRef="boolean"/>
+  </inputData>
+
+  <inputData id="Input_PassportType" name="Passport Type">
+    <variable id="Variable_PassportType" name="PassportType" typeRef="string"/>
+  </inputData>
+
+  <inputData id="Input_Reason" name="Reason">
+    <variable id="Variable_Reason" name="Reason" typeRef="string"/>
+  </inputData>
+
+  <inputData id="Input_ProcessingOption" name="Processing Option">
+    <variable id="Variable_ProcessingOption" name="ProcessingOption" typeRef="string"/>
+  </inputData>
+
+  <!-- ============================================================
+       DECISION 1: APPLICANT CATEGORY
+       Hit Policy: U
+       ============================================================ -->
+
+  <decision id="Decision_ApplicantCategory" name="Determine Applicant Category">
+    <variable id="Variable_ApplicantCategory" name="ApplicantCategory" typeRef="string"/>
+    <informationRequirement id="IR_ApplicantAge">
+      <requiredInput href="#Input_ApplicantAge"/>
+    </informationRequirement>
+
+    <decisionTable id="Table_ApplicantCategory" hitPolicy="UNIQUE">
+      <input id="InputClause_ApplicantAge">
+        <inputExpression id="Expr_ApplicantAge" typeRef="number">
+          <text>ApplicantAge</text>
+        </inputExpression>
+      </input>
+      <output id="Output_ApplicantCategory" name="ApplicantCategory" typeRef="string"/>
+
+      <rule id="Rule_ApplicantMinor">
+        <inputEntry><text>&lt; 18</text></inputEntry>
+        <outputEntry><text>"MINOR"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_ApplicantAdult">
+        <inputEntry><text>&gt;= 18</text></inputEntry>
+        <outputEntry><text>"ADULT"</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+
+  <!-- ============================================================
+       DECISION 2: PASSPORT SERVICE
+       Hit Policy: U
+       ============================================================ -->
+
+  <decision id="Decision_PassportService" name="Determine Passport Service">
+    <variable id="Variable_PassportService" name="PassportService" typeRef="string"/>
+    <informationRequirement id="IR_PassportStatus">
+      <requiredInput href="#Input_PassportStatus"/>
+    </informationRequirement>
+
+    <decisionTable id="Table_PassportService" hitPolicy="UNIQUE">
+      <input id="InputClause_PassportStatus">
+        <inputExpression id="Expr_PassportStatus" typeRef="string">
+          <text>PassportStatus</text>
+        </inputExpression>
+      </input>
+      <output id="Output_PassportService" name="PassportService" typeRef="string"/>
+
+      <rule id="Rule_Expired">
+        <inputEntry><text>"EXPIRED"</text></inputEntry>
+        <outputEntry><text>"EXPIRED_PASSPORT_CORRECTION"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_Damaged">
+        <inputEntry><text>"DAMAGED"</text></inputEntry>
+        <outputEntry><text>"DAMAGED_PASSPORT"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_Lost">
+        <inputEntry><text>"LOST"</text></inputEntry>
+        <outputEntry><text>"LOST_STOLEN_PASSPORT"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_Stolen">
+        <inputEntry><text>"STOLEN"</text></inputEntry>
+        <outputEntry><text>"LOST_STOLEN_PASSPORT"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_PagesRunout">
+        <inputEntry><text>"PAGES_RUNOUT"</text></inputEntry>
+        <outputEntry><text>"PAGE_RUNOUT_PASSPORT"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_New">
+        <inputEntry><text>"NEW"</text></inputEntry>
+        <outputEntry><text>"NEW_PASSPORT"</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+
+  <!-- ============================================================
+       DECISION 3: PASSPORT ELIGIBILITY
+       Hit Policy: U
+       ============================================================ -->
+
+  <decision id="Decision_PassportEligibility" name="Passport Eligibility">
+    <variable id="Variable_Eligible" name="Eligible" typeRef="boolean"/>
+    <variable id="Variable_EligibilityReason" name="EligibilityReason" typeRef="string"/>
+
+    <informationRequirement id="IR_ApplicantCategory">
+      <requiredDecision href="#Decision_ApplicantCategory"/>
+    </informationRequirement>
+
+    <informationRequirement id="IR_PassportService">
+      <requiredDecision href="#Decision_PassportService"/>
+    </informationRequirement>
+
+    <informationRequirement id="IR_DocumentsValid">
+      <requiredInput href="#Input_DocumentsValid"/>
+    </informationRequirement>
+
+    <informationRequirement id="IR_ParentPresent">
+      <requiredInput href="#Input_ParentPresent"/>
+    </informationRequirement>
+
+    <decisionTable id="Table_PassportEligibility" hitPolicy="UNIQUE">
+      <input id="InputClause_Category">
+        <inputExpression id="Expr_Category" typeRef="string">
+          <text>ApplicantCategory</text>
+        </inputExpression>
+      </input>
+
+      <input id="InputClause_Service">
+        <inputExpression id="Expr_Service" typeRef="string">
+          <text>PassportService</text>
+        </inputExpression>
+      </input>
+
+      <input id="InputClause_Documents">
+        <inputExpression id="Expr_Documents" typeRef="boolean">
+          <text>RequiredDocumentsValid</text>
+        </inputExpression>
+      </input>
+
+      <input id="InputClause_Parent">
+        <inputExpression id="Expr_Parent" typeRef="boolean">
+          <text>ParentPresent</text>
+        </inputExpression>
+      </input>
+
+      <output id="Output_Eligible" name="Eligible" typeRef="boolean"/>
+      <output id="Output_EligibilityReason" name="EligibilityReason" typeRef="string"/>
+
+      <rule id="Rule_AdultEligible">
+        <inputEntry><text>"ADULT"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>true</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>true</text></outputEntry>
+        <outputEntry><text>"Eligible adult applicant with valid required documents."</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_MinorEligible">
+        <inputEntry><text>"MINOR"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>true</text></inputEntry>
+        <inputEntry><text>true</text></inputEntry>
+        <outputEntry><text>true</text></outputEntry>
+        <outputEntry><text>"Eligible minor applicant; parent must be present."</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_MinorParentMissing">
+        <inputEntry><text>"MINOR"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>true</text></inputEntry>
+        <inputEntry><text>false</text></inputEntry>
+        <outputEntry><text>false</text></outputEntry>
+        <outputEntry><text>"Parent must be present for applicants under 18."</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_DocumentsInvalid">
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>false</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>false</text></outputEntry>
+        <outputEntry><text>"Required documents are incomplete or invalid."</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+
+  <!-- ============================================================
+       DECISION 4: REQUIRED DOCUMENTS
+       Hit Policy: C (Collect)
+       ============================================================ -->
+
+  <decision id="Decision_RequiredDocuments" name="Required Documents">
+    <variable id="Variable_RequiredDocument" name="RequiredDocument" typeRef="string"/>
+
+    <informationRequirement id="IR_DocApplicantCategory">
+      <requiredDecision href="#Decision_ApplicantCategory"/>
+    </informationRequirement>
+
+    <informationRequirement id="IR_DocPassportService">
+      <requiredDecision href="#Decision_PassportService"/>
+    </informationRequirement>
+
+    <informationRequirement id="IR_NameChanged">
+      <requiredInput href="#Input_NameChanged"/>
+    </informationRequirement>
+
+    <decisionTable id="Table_RequiredDocuments" hitPolicy="COLLECT">
+      <input id="InputClause_DocService">
+        <inputExpression id="Expr_DocService" typeRef="string">
+          <text>PassportService</text>
+        </inputExpression>
+      </input>
+
+      <input id="InputClause_DocCategory">
+        <inputExpression id="Expr_DocCategory" typeRef="string">
+          <text>ApplicantCategory</text>
+        </inputExpression>
+      </input>
+
+      <input id="InputClause_NameChanged">
+        <inputExpression id="Expr_NameChanged" typeRef="boolean">
+          <text>NameChanged</text>
+        </inputExpression>
+      </input>
+
+      <output id="Output_RequiredDocument" name="RequiredDocument" typeRef="string"/>
+
+      <!-- Renewal / expired -->
+      <rule id="Rule_DocExpiredNationalId">
+        <inputEntry><text>"EXPIRED_PASSPORT_CORRECTION"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>"NATIONAL_ID"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_DocExpiredPassport">
+        <inputEntry><text>"EXPIRED_PASSPORT_CORRECTION"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>"EXPIRED_PASSPORT"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_DocExpiredBirth">
+        <inputEntry><text>"EXPIRED_PASSPORT_CORRECTION"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>"BIRTH_CERTIFICATE"</text></outputEntry>
+      </rule>
+
+      <!-- Damaged -->
+      <rule id="Rule_DocDamagedNationalId">
+        <inputEntry><text>"DAMAGED_PASSPORT"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>"NATIONAL_ID"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_DocDamagedPassport">
+        <inputEntry><text>"DAMAGED_PASSPORT"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>"DAMAGED_PASSPORT"</text></outputEntry>
+      </rule>
+
+      <!-- Lost/Stolen -->
+      <rule id="Rule_DocLostNationalId">
+        <inputEntry><text>"LOST_STOLEN_PASSPORT"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>"NATIONAL_ID"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_DocLostPolice">
+        <inputEntry><text>"LOST_STOLEN_PASSPORT"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>"POLICE_LETTER"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_DocLostEvidence">
+        <inputEntry><text>"LOST_STOLEN_PASSPORT"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>"LOST_PASSPORT_PRINT_OUT_OR_KEBELE_ID"</text></outputEntry>
+      </rule>
+
+      <!-- Page runout -->
+      <rule id="Rule_DocPagesNationalId">
+        <inputEntry><text>"PAGE_RUNOUT_PASSPORT"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>"NATIONAL_ID"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_DocPagesPassport">
+        <inputEntry><text>"PAGE_RUNOUT_PASSPORT"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>"PASSPORT"</text></outputEntry>
+      </rule>
+
+      <!-- Minor -->
+      <rule id="Rule_DocMinorParent">
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>"MINOR"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>"PARENT_PRESENT_IN_PERSON"</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_DocMinorBirth">
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>"MINOR"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <outputEntry><text>"BIRTH_CERTIFICATE"</text></outputEntry>
+      </rule>
+
+      <!-- Name change -->
+      <rule id="Rule_DocNameChange">
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>true</text></inputEntry>
+        <outputEntry><text>"NAME_CHANGE_COURT_LETTER"</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+
+  <!-- ============================================================
+       DECISION 5: PASSPORT SERVICE FEE
+       Hit Policy: U
+       Values based on the supplied ICS fee schedule image.
+       ============================================================ -->
+
+  <decision id="Decision_PassportServiceFee" name="Determine Passport Service Fee">
+    <variable id="Variable_ServiceFee" name="ServiceFee" typeRef="number"/>
+
+    <informationRequirement id="IR_FeePassportType">
+      <requiredInput href="#Input_PassportType"/>
+    </informationRequirement>
+
+    <informationRequirement id="IR_FeeReason">
+      <requiredInput href="#Input_Reason"/>
+    </informationRequirement>
+
+    <informationRequirement id="IR_FeeProcessing">
+      <requiredInput href="#Input_ProcessingOption"/>
+    </informationRequirement>
+
+    <decisionTable id="Table_PassportServiceFee" hitPolicy="UNIQUE">
+      <input id="InputClause_FeePassportType">
+        <inputExpression id="Expr_FeePassportType" typeRef="string">
+          <text>PassportType</text>
+        </inputExpression>
+      </input>
+
+      <input id="InputClause_FeeReason">
+        <inputExpression id="Expr_FeeReason" typeRef="string">
+          <text>Reason</text>
+        </inputExpression>
+      </input>
+
+      <input id="InputClause_FeeProcessing">
+        <inputExpression id="Expr_FeeProcessing" typeRef="string">
+          <text>ProcessingOption</text>
+        </inputExpression>
+      </input>
+
+      <output id="Output_ServiceFee" name="ServiceFee" typeRef="number"/>
+
+      <!-- New passport -->
+      <rule id="Rule_FeeNewNormal">
+        <inputEntry><text>"NEW_PASSPORT"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>"NORMAL"</text></inputEntry>
+        <outputEntry><text>5000</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeNew2Days">
+        <inputEntry><text>"NEW_PASSPORT"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>"2_DAYS"</text></inputEntry>
+        <outputEntry><text>25000</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeNew5Days">
+        <inputEntry><text>"NEW_PASSPORT"</text></inputEntry>
+        <inputEntry><text>-</text></inputEntry>
+        <inputEntry><text>"5_DAYS"</text></inputEntry>
+        <outputEntry><text>20000</text></outputEntry>
+      </rule>
+
+      <!-- Renewal: expired -->
+      <rule id="Rule_FeeExpiredNormal">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"EXPIRED"</text></inputEntry>
+        <inputEntry><text>"NORMAL"</text></inputEntry>
+        <outputEntry><text>5000</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeExpired2Days">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"EXPIRED"</text></inputEntry>
+        <inputEntry><text>"2_DAYS"</text></inputEntry>
+        <outputEntry><text>25000</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeExpired5Days">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"EXPIRED"</text></inputEntry>
+        <inputEntry><text>"5_DAYS"</text></inputEntry>
+        <outputEntry><text>20000</text></outputEntry>
+      </rule>
+
+      <!-- Renewal: page runout -->
+      <rule id="Rule_FeePageNormal">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"PAGE_RUNOUT"</text></inputEntry>
+        <inputEntry><text>"NORMAL"</text></inputEntry>
+        <outputEntry><text>5000</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeePage2Days">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"PAGE_RUNOUT"</text></inputEntry>
+        <inputEntry><text>"2_DAYS"</text></inputEntry>
+        <outputEntry><text>25000</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeePage5Days">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"PAGE_RUNOUT"</text></inputEntry>
+        <inputEntry><text>"5_DAYS"</text></inputEntry>
+        <outputEntry><text>20000</text></outputEntry>
+      </rule>
+
+      <!-- Renewal: expired with correction -->
+      <rule id="Rule_FeeExpiredCorrectionNormal">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"EXPIRED_WITH_CORRECTION"</text></inputEntry>
+        <inputEntry><text>"NORMAL"</text></inputEntry>
+        <outputEntry><text>12500</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeExpiredCorrection2Days">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"EXPIRED_WITH_CORRECTION"</text></inputEntry>
+        <inputEntry><text>"2_DAYS"</text></inputEntry>
+        <outputEntry><text>32500</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeExpiredCorrection5Days">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"EXPIRED_WITH_CORRECTION"</text></inputEntry>
+        <inputEntry><text>"5_DAYS"</text></inputEntry>
+        <outputEntry><text>27500</text></outputEntry>
+      </rule>
+
+      <!-- Renewal: valid and damaged -->
+      <rule id="Rule_FeeValidDamagedNormal">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"VALID_AND_DAMAGED"</text></inputEntry>
+        <inputEntry><text>"NORMAL"</text></inputEntry>
+        <outputEntry><text>13000</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeValidDamaged2Days">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"VALID_AND_DAMAGED"</text></inputEntry>
+        <inputEntry><text>"2_DAYS"</text></inputEntry>
+        <outputEntry><text>33000</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeValidDamaged5Days">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"VALID_AND_DAMAGED"</text></inputEntry>
+        <inputEntry><text>"5_DAYS"</text></inputEntry>
+        <outputEntry><text>28000</text></outputEntry>
+      </rule>
+
+      <!-- Renewal: damaged with correction -->
+      <rule id="Rule_FeeDamagedCorrectionNormal">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"DAMAGED_WITH_CORRECTION"</text></inputEntry>
+        <inputEntry><text>"NORMAL"</text></inputEntry>
+        <outputEntry><text>20500</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeDamagedCorrection2Days">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"DAMAGED_WITH_CORRECTION"</text></inputEntry>
+        <inputEntry><text>"2_DAYS"</text></inputEntry>
+        <outputEntry><text>40500</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeDamagedCorrection5Days">
+        <inputEntry><text>"RENEWAL"</text></inputEntry>
+        <inputEntry><text>"DAMAGED_WITH_CORRECTION"</text></inputEntry>
+        <inputEntry><text>"5_DAYS"</text></inputEntry>
+        <outputEntry><text>35500</text></outputEntry>
+      </rule>
+
+      <!-- Lost passport -->
+      <rule id="Rule_FeeLostNormal">
+        <inputEntry><text>"LOST_PASSPORT"</text></inputEntry>
+        <inputEntry><text>"LOST"</text></inputEntry>
+        <inputEntry><text>"NORMAL"</text></inputEntry>
+        <outputEntry><text>13000</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeLost2Days">
+        <inputEntry><text>"LOST_PASSPORT"</text></inputEntry>
+        <inputEntry><text>"LOST"</text></inputEntry>
+        <inputEntry><text>"2_DAYS"</text></inputEntry>
+        <outputEntry><text>33000</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeLost5Days">
+        <inputEntry><text>"LOST_PASSPORT"</text></inputEntry>
+        <inputEntry><text>"LOST"</text></inputEntry>
+        <inputEntry><text>"5_DAYS"</text></inputEntry>
+        <outputEntry><text>28000</text></outputEntry>
+      </rule>
+
+      <rule id="Rule_FeeLostCorrectionNormal">
+        <inputEntry><text>"LOST_PASSPORT"</text></inputEntry>
+        <inputEntry><text>"LOST_WITH_CORRECTION"</text></inputEntry>
+        <inputEntry><text>"NORMAL"</text></inputEntry>
+        <outputEntry><text>20500</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeLostCorrection2Days">
+        <inputEntry><text>"LOST_PASSPORT"</text></inputEntry>
+        <inputEntry><text>"LOST_WITH_CORRECTION"</text></inputEntry>
+        <inputEntry><text>"2_DAYS"</text></inputEntry>
+        <outputEntry><text>40500</text></outputEntry>
+      </rule>
+      <rule id="Rule_FeeLostCorrection5Days">
+        <inputEntry><text>"LOST_PASSPORT"</text></inputEntry>
+        <inputEntry><text>"LOST_WITH_CORRECTION"</text></inputEntry>
+        <inputEntry><text>"5_DAYS"</text></inputEntry>
+        <outputEntry><text>35500</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+
+  <!-- ============================================================
+       DMN DIAGRAM
+       ============================================================ -->
+
+  <dmndi:DMNDI>
+    <dmndi:DMNDiagram id="DMNDiagram_Passport">
+
+      <dmndi:DMNShape id="Shape_Input_ApplicantAge" dmnElementRef="Input_ApplicantAge">
+        <dc:Bounds x="50" y="50" width="150" height="60"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNShape id="Shape_Decision_ApplicantCategory" dmnElementRef="Decision_ApplicantCategory">
+        <dc:Bounds x="280" y="50" width="180" height="80"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNShape id="Shape_Input_PassportStatus" dmnElementRef="Input_PassportStatus">
+        <dc:Bounds x="50" y="200" width="150" height="60"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNShape id="Shape_Decision_PassportService" dmnElementRef="Decision_PassportService">
+        <dc:Bounds x="280" y="190" width="180" height="80"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNShape id="Shape_Decision_Eligibility" dmnElementRef="Decision_PassportEligibility">
+        <dc:Bounds x="540" y="120" width="190" height="90"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNShape id="Shape_Input_DocumentsValid" dmnElementRef="Input_DocumentsValid">
+        <dc:Bounds x="280" y="330" width="170" height="60"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNShape id="Shape_Input_ParentPresent" dmnElementRef="Input_ParentPresent">
+        <dc:Bounds x="50" y="330" width="150" height="60"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNShape id="Shape_Decision_Documents" dmnElementRef="Decision_RequiredDocuments">
+        <dc:Bounds x="800" y="230" width="190" height="90"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNShape id="Shape_Input_NameChanged" dmnElementRef="Input_NameChanged">
+        <dc:Bounds x="540" y="330" width="150" height="60"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNShape id="Shape_Input_PassportType" dmnElementRef="Input_PassportType">
+        <dc:Bounds x="800" y="400" width="150" height="60"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNShape id="Shape_Input_Reason" dmnElementRef="Input_Reason">
+        <dc:Bounds x="600" y="500" width="150" height="60"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNShape id="Shape_Input_Processing" dmnElementRef="Input_ProcessingOption">
+        <dc:Bounds x="800" y="500" width="170" height="60"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNShape id="Shape_Decision_Fee" dmnElementRef="Decision_PassportServiceFee">
+        <dc:Bounds x="1040" y="400" width="200" height="90"/>
+      </dmndi:DMNShape>
+
+      <dmndi:DMNEdge id="Edge_ApplicantAge" dmnElementRef="IR_ApplicantAge">
+        <di:waypoint x="200" y="80"/>
+        <di:waypoint x="280" y="90"/>
+      </dmndi:DMNEdge>
+
+      <dmndi:DMNEdge id="Edge_PassportStatus" dmnElementRef="IR_PassportStatus">
+        <di:waypoint x="200" y="230"/>
+        <di:waypoint x="280" y="230"/>
+      </dmndi:DMNEdge>
+
+      <dmndi:DMNEdge id="Edge_CategoryEligibility" dmnElementRef="IR_ApplicantCategory">
+        <di:waypoint x="460" y="90"/>
+        <di:waypoint x="540" y="155"/>
+      </dmndi:DMNEdge>
+
+      <dmndi:DMNEdge id="Edge_ServiceEligibility" dmnElementRef="IR_PassportService">
+        <di:waypoint x="460" y="230"/>
+        <di:waypoint x="540" y="175"/>
+      </dmndi:DMNEdge>
+
+      <dmndi:DMNEdge id="Edge_DocumentsValid" dmnElementRef="IR_DocumentsValid">
+        <di:waypoint x="450" y="360"/>
+        <di:waypoint x="635" y="210"/>
+      </dmndi:DMNEdge>
+
+      <dmndi:DMNEdge id="Edge_ParentPresent" dmnElementRef="IR_ParentPresent">
+        <di:waypoint x="200" y="360"/>
+        <di:waypoint x="600" y="210"/>
+      </dmndi:DMNEdge>
+
+      <dmndi:DMNEdge id="Edge_CategoryDocuments" dmnElementRef="IR_DocApplicantCategory">
+        <di:waypoint x="370" y="130"/>
+        <di:waypoint x="850" y="230"/>
+      </dmndi:DMNEdge>
+
+      <dmndi:DMNEdge id="Edge_ServiceDocuments" dmnElementRef="IR_DocPassportService">
+        <di:waypoint x="460" y="230"/>
+        <di:waypoint x="850" y="230"/>
+      </dmndi:DMNEdge>
+
+      <dmndi:DMNEdge id="Edge_NameChanged" dmnElementRef="IR_NameChanged">
+        <di:waypoint x="690" y="360"/>
+        <di:waypoint x="900" y="320"/>
+      </dmndi:DMNEdge>
+
+      <dmndi:DMNEdge id="Edge_PassportTypeFee" dmnElementRef="IR_FeePassportType">
+        <di:waypoint x="950" y="430"/>
+        <di:waypoint x="1040" y="430"/>
+      </dmndi:DMNEdge>
+
+      <dmndi:DMNEdge id="Edge_ReasonFee" dmnElementRef="IR_FeeReason">
+        <di:waypoint x="750" y="530"/>
+        <di:waypoint x="1040" y="465"/>
+      </dmndi:DMNEdge>
+
+      <dmndi:DMNEdge id="Edge_ProcessingFee" dmnElementRef="IR_FeeProcessing">
+        <di:waypoint x="970" y="530"/>
+        <di:waypoint x="1120" y="490"/>
+      </dmndi:DMNEdge>
+
+    </dmndi:DMNDiagram>
+  </dmndi:DMNDI>
+</definitions>

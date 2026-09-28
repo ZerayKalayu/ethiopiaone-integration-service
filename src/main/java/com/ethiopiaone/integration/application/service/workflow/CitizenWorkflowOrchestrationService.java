@@ -13,6 +13,7 @@ import com.ethiopiaone.integration.domain.exception.WorkflowDefinitionNotFoundEx
 import com.ethiopiaone.integration.domain.exception.WorkflowInstanceNotFoundException;
 import com.ethiopiaone.integration.domain.model.CitizenApplication;
 import com.ethiopiaone.integration.domain.model.EngineUserTask;
+import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
 import com.ethiopiaone.integration.domain.model.StartedWorkflowInstance;
 import com.ethiopiaone.integration.domain.model.WorkflowDefinition;
 import com.ethiopiaone.integration.domain.model.WorkflowInstance;
@@ -22,6 +23,10 @@ import com.ethiopiaone.integration.infrastructure.web.dto.workflow.AllowedTransi
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowDiagramResponse;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowProgressResponse;
 import com.ethiopiaone.integration.infrastructure.web.mapper.WorkflowWebMapper;
+import com.ethiopiaone.integration.customwf.application.port.out.CustomWfDefinitionRepository;
+import com.ethiopiaone.integration.customwf.application.service.CustomWorkflowEngineService;
+import com.ethiopiaone.integration.customwf.domain.model.CustomWfDefinition;
+import com.ethiopiaone.integration.customwf.domain.model.CustomWfInstance;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -55,6 +60,8 @@ public class CitizenWorkflowOrchestrationService {
     private final WorkflowWebMapper webMapper;
     private final TaskNotificationService taskNotificationService;
     private final FormSchemaService formSchemaService;
+    private final CustomWorkflowEngineService customWorkflowEngineService;
+    private final CustomWfDefinitionRepository customWfDefinitionRepository;
 
     /**
      * Resolves the BPMN process for the application, starts a new process
@@ -63,6 +70,36 @@ public class CitizenWorkflowOrchestrationService {
      */
     @Transactional
     public CitizenApplication startWorkflowForApplication(CitizenApplication application) {
+        // Resolve the bound process id for the application's service first. The
+        // custom (Camunda-free) engine takes precedence when an active custom
+        // definition matches that bound process id — even if no Camunda
+        // workflow_definition row exists yet (custom definitions live in the
+        // custom_wf_definition table, not in Camunda).
+        Optional<ServiceWorkflowBinding> bindingOpt = bindingService.resolveBinding(application);
+        if (bindingOpt.isEmpty()) {
+            log.warn("No workflow binding for serviceId='{}' serviceCategory='{}'; " +
+                            "application {} will be stored without a workflow instance",
+                    application.getServiceId(), application.getServiceCategory(),
+                    application.getApplicationNumber());
+            return application;
+        }
+        String boundProcessId = bindingOpt.get().getBpmnProcessId();
+
+        Optional<CustomWfDefinition> customDef =
+                customWfDefinitionRepository.findLatestActive(boundProcessId);
+        if (customDef.isPresent()) {
+            // Schema-driven validation before starting the process instance.
+            formSchemaService.validateServiceFormData(
+                    boundProcessId,
+                    application.getServiceId(),
+                    application.getServiceCategory(),
+                    application.getServiceType(),
+                    application.getServiceFormData()
+            );
+            Map<String, Object> variables = buildProcessVariables(application, boundProcessId);
+            return startCustomWorkflowForApplication(application, customDef.get(), variables);
+        }
+
         WorkflowDefinition definition = bindingService.resolveDefinition(application)
                 .orElse(null);
 
@@ -77,12 +114,14 @@ public class CitizenWorkflowOrchestrationService {
         // starting the process instance. Relaxed (no-op) when no schema is
         // configured for the service.
         formSchemaService.validateServiceFormData(
+                boundProcessId,
                 application.getServiceId(),
                 application.getServiceCategory(),
+                application.getServiceType(),
                 application.getServiceFormData()
         );
 
-        Map<String, Object> variables = buildProcessVariables(application);
+        Map<String, Object> variables = buildProcessVariables(application, boundProcessId);
 
         StartedWorkflowInstance started = workflowEngine.startInstance(
                 definition.getBpmnProcessId(),
@@ -117,6 +156,36 @@ public class CitizenWorkflowOrchestrationService {
         );
 
         return citizenApplicationRepository.save(application);
+    }
+
+    /**
+     * Starts the application on the isolated custom (Camunda-free) engine and
+     * links the returned custom instance key back onto the application.
+     */
+    @Transactional
+    public CitizenApplication startCustomWorkflowForApplication(
+            CitizenApplication application,
+            CustomWfDefinition definition,
+            Map<String, Object> variables) {
+        CustomWfInstance instance = customWorkflowEngineService.startInstance(
+                definition.id(),
+                application.getApplicationNumber(),
+                variables
+        );
+
+        application.linkCustomWorkflow(instance.instanceKey());
+        return citizenApplicationRepository.save(application);
+    }
+
+    /**
+     * Resolves the custom instance key for an application if it was started on
+     * the custom engine (empty otherwise).
+     */
+    public Optional<String> resolveCustomInstanceKey(CitizenApplication application) {
+        if (application.getCustomInstanceKey() != null) {
+            return Optional.of(application.getCustomInstanceKey());
+        }
+        return Optional.empty();
     }
 
     /**
@@ -520,16 +589,20 @@ public class CitizenWorkflowOrchestrationService {
         return null;
     }
 
-    private Map<String, Object> buildProcessVariables(CitizenApplication application) {
+    private Map<String, Object> buildProcessVariables(CitizenApplication application, String bpmnProcessId) {
         Map<String, Object> variables = new HashMap<>();
         variables.put("applicationNumber", application.getApplicationNumber());
-        variables.put("applicationId", application.getApplicationId() != null
-                ? application.getApplicationId().toString() : null);
+        if (application.getApplicationId() != null) {
+            variables.put("applicationId", application.getApplicationId().toString());
+        }
         variables.put("serviceName", application.getServiceName());
         variables.put("serviceCategory", application.getServiceCategory());
-        variables.put("serviceType", application.getServiceType());
-        variables.put("submittedAt", application.getSubmittedAt() != null
-                ? application.getSubmittedAt().toString() : null);
+        if (application.getServiceType() != null) {
+            variables.put("serviceType", application.getServiceType());
+        }
+        if (application.getSubmittedAt() != null) {
+            variables.put("submittedAt", application.getSubmittedAt().toString());
+        }
 
         if (application.getApplicantInfo() != null) {
             variables.put("fullName", application.getApplicantInfo().fullName());
@@ -541,8 +614,10 @@ public class CitizenWorkflowOrchestrationService {
         // typed process variables per the service catalog's form schema /
         // variable mapping, instead of a raw dump under a single "formData" key.
         Map<String, Object> serviceVars = formSchemaService.buildServiceVariables(
+                bpmnProcessId,
                 application.getServiceId(),
                 application.getServiceCategory(),
+                application.getServiceType(),
                 application.getServiceFormData()
         );
         variables.putAll(serviceVars);

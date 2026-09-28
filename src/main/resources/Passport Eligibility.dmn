@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" xmlns:dmndi="https://www.omg.org/spec/DMN/20191111/DMNDI/" xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/" id="Definitions_passport-eligibility" name="Passport Eligibility" namespace="https://ethiopiaone.io/dmn">
+  <decision id="passport-eligibility" name="Passport Eligibility">
+    <decisionTable id="passport-eligibility_Table" hitPolicy="FIRST">
+      <input id="passport-eligibility_Input_Age" label="Applicant Age">
+        <inputExpression id="passport-eligibility_Expression_Age" typeRef="number">
+          <text>applicantAge</text>
+        </inputExpression>
+      </input>
+      <input id="passport-eligibility_Input_Court" label="Has Name Change Court Letter">
+        <inputExpression id="passport-eligibility_Expression_Court" typeRef="boolean">
+          <text>hasCourtLetter</text>
+        </inputExpression>
+      </input>
+      <output id="passport-eligibility_Output_Eligibility" name="Eligibility" typeRef="string" />
+      <rule id="passport-eligibility_Rule_1">
+        <inputEntry id="passport-eligibility_Entry_1_1">
+          <text>&gt;= 18</text>
+        </inputEntry>
+        <inputEntry id="passport-eligibility_Entry_1_2">
+          <text>true</text>
+        </inputEntry>
+        <outputEntry id="passport-eligibility_Out_1">
+          <text>"eligible"</text>
+        </outputEntry>
+      </rule>
+      <rule id="passport-eligibility_Rule_2">
+        <inputEntry id="passport-eligibility_Entry_2_1">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="passport-eligibility_Entry_2_2">
+          <text>false</text>
+        </inputEntry>
+        <outputEntry id="passport-eligibility_Out_2">
+          <text>"not eligible"</text>
+        </outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+  <dmndi:DMNDI>
+    <dmndi:DMNDiagram id="DMNDiagram_0ynmctb">
+      <dmndi:DMNShape id="DMNShape_1s2q9jz" dmnElementRef="passport-eligibility">
+        <dc:Bounds height="80" width="180" x="150" y="150" />
+      </dmndi:DMNShape>
+    </dmndi:DMNDiagram>
+  </dmndi:DMNDI>
+</definitions>

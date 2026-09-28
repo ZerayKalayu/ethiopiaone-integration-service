@@ -85,6 +85,8 @@ public class CitizenApplicationPersistenceMapper {
                 .processInstanceKey(domain.getProcessInstanceKey())
                 .currentUserTaskKey(domain.getCurrentUserTaskKey())
                 .bpmnProcessId(domain.getBpmnProcessId())
+                .engineType(domain.getEngineType())
+                .customInstanceKey(domain.getCustomInstanceKey())
                 .build();
     }
 
@@ -150,6 +152,8 @@ public class CitizenApplicationPersistenceMapper {
                 .processInstanceKey(entity.getProcessInstanceKey())
                 .currentUserTaskKey(entity.getCurrentUserTaskKey())
                 .bpmnProcessId(entity.getBpmnProcessId())
+                .engineType(entity.getEngineType())
+                .customInstanceKey(entity.getCustomInstanceKey())
                 .build();
     }
 

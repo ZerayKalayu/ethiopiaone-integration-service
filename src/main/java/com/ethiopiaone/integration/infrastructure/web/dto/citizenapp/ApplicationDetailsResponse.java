@@ -33,6 +33,9 @@ public record ApplicationDetailsResponse(
         LocalDateTime correctionRequestedAt,
         String correctionMessage,
         Integer correctionCount,
-        Integer maxCorrections
+        Integer maxCorrections,
+
+        String engineType,
+        String customInstanceKey
 
 ) {}

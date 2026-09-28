@@ -1,7 +1,13 @@
 package com.ethiopiaone.integration.infrastructure.web.controller.catalog;
 
+import com.ethiopiaone.integration.application.service.catalog.PublicServiceCategoryService;
 import com.ethiopiaone.integration.application.service.catalog.PublicServiceService;
+import com.ethiopiaone.integration.application.service.workflow.FormSchemaService;
 import com.ethiopiaone.integration.domain.model.PublicService;
+import com.ethiopiaone.integration.domain.model.PublicServiceCategory;
+import com.ethiopiaone.integration.domain.model.form.FormFieldDefinition;
+import com.ethiopiaone.integration.domain.model.form.FormSchema;
+import com.ethiopiaone.integration.infrastructure.web.dto.catalog.ServiceFormSchemaResponse;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
@@ -12,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
@@ -21,6 +28,8 @@ import java.util.UUID;
 public class PublicServiceController {
 
     private final PublicServiceService service;
+    private final PublicServiceCategoryService categoryService;
+    private final FormSchemaService formSchemaService;
 
     @PostMapping
     public ResponseEntity<PublicService> create(@RequestBody ServiceRequest req) {
@@ -50,6 +59,56 @@ public class PublicServiceController {
     @GetMapping("/{id}")
     public ResponseEntity<PublicService> get(@PathVariable UUID id) {
         return ResponseEntity.ok(service.get(id));
+    }
+
+    /**
+     * Returns the dynamic form schema for a catalog service, optionally
+     * narrowed to a service type (canonical code, e.g. {@code NEW}). Resolution
+     * is keyed on the bound BPMN process id; services without a configured
+     * schema return {@code configured=false} with empty fields.
+     */
+    @GetMapping("/{id}/form-schema")
+    public ResponseEntity<ServiceFormSchemaResponse> formSchema(
+            @PathVariable UUID id,
+            @RequestParam(required = false) String type
+    ) {
+        PublicService svc = service.get(id);
+        String categoryName = null;
+        if (svc.getCategoryId() != null) {
+            try {
+                PublicServiceCategory category = categoryService.get(svc.getCategoryId());
+                categoryName = category.getName();
+            } catch (RuntimeException ignored) {
+                // category lookup is best-effort; schema resolution also works
+                // via bpmnProcessId below
+            }
+        }
+
+        Optional<FormSchema> schema = formSchemaService.resolveFor(
+                svc.getBpmnProcessId(), svc.getId(),
+                categoryName != null ? categoryName : svc.getName(), type);
+
+        List<ServiceFormSchemaResponse.Field> fields = schema
+                .map(s -> s.getFields().stream()
+                        .map(PublicServiceController::toField)
+                        .toList())
+                .orElse(List.of());
+        boolean configured = schema.map(s -> !s.getFields().isEmpty()).orElse(false);
+        return ResponseEntity.ok(new ServiceFormSchemaResponse(
+                svc.getId(), categoryName, svc.getBpmnProcessId(), type,
+                schema.map(FormSchema::getTitle).orElse(null), configured, fields));
+    }
+
+    private static ServiceFormSchemaResponse.Field toField(FormFieldDefinition f) {
+        return new ServiceFormSchemaResponse.Field(
+                f.getKey(),
+                f.getLabel(),
+                f.getType().name(),
+                f.isRequired(),
+                f.getAllowedValues(),
+                f.getMin(),
+                f.getMax(),
+                f.getMaxLength());
     }
 
     @PutMapping("/{id}")

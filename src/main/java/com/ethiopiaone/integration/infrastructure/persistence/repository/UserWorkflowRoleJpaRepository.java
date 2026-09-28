@@ -12,16 +12,21 @@ import java.util.UUID;
 public interface UserWorkflowRoleJpaRepository
         extends JpaRepository<UserWorkflowRoleJpaEntity, UUID> {
 
-    List<UserWorkflowRoleJpaEntity> findByUsername(String username);
+    /**
+     * Username lookup is case-insensitive: users type "Admin" as often as
+     * "admin" and the seeded usernames are stored lowercase.
+     */
+    List<UserWorkflowRoleJpaEntity> findByUsernameIgnoreCase(String username);
 
     List<UserWorkflowRoleJpaEntity> findByWorkflowRole(String workflowRole);
 
     List<UserWorkflowRoleJpaEntity> findByActiveTrue();
 
-    void deleteByUsernameAndWorkflowRole(String username, String workflowRole);
+    void deleteByUsernameIgnoreCaseAndWorkflowRole(String username, String workflowRole);
 
     @Modifying
     @Transactional
-    @Query("UPDATE UserWorkflowRoleJpaEntity e SET e.passwordHash = :hash WHERE e.username = :username")
+    @Query("UPDATE UserWorkflowRoleJpaEntity e SET e.passwordHash = :hash "
+            + "WHERE lower(e.username) = lower(:username)")
     void updatePasswordHashByUsername(String username, String hash);
 }

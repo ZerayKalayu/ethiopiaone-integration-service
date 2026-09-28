@@ -19,7 +19,7 @@ public class UserWorkflowRoleRepositoryAdapter
 
     @Override
     public List<UserWorkflowRole> findByUsername(String username) {
-        return jpaRepository.findByUsername(username).stream()
+        return jpaRepository.findByUsernameIgnoreCase(username).stream()
                 .map(mapper::toDomain)
                 .toList();
     }
@@ -52,7 +52,7 @@ public class UserWorkflowRoleRepositoryAdapter
 
     @Override
     public void deleteByUsernameAndWorkflowRole(String username, String workflowRole) {
-        jpaRepository.deleteByUsernameAndWorkflowRole(username, workflowRole);
+        jpaRepository.deleteByUsernameIgnoreCaseAndWorkflowRole(username, workflowRole);
     }
 
     @Override

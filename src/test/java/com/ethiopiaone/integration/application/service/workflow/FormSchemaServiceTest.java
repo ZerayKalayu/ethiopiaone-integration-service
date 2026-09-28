@@ -132,4 +132,77 @@ class FormSchemaServiceTest {
 
         assertThat(vars).containsEntry("someField", "x");
     }
+
+    // ── Per-service-type form schemas ──────────────────────────────────────
+
+    private FormSchemaService typedService() {
+        FormSchema schema = new FormSchema();
+        schema.setTitle("Passport");
+
+        WorkflowProperties.ProcessDefinition def = new WorkflowProperties.ProcessDefinition();
+        def.setServiceId(businessServiceId);
+        def.setServiceCategory("Custom Passport");
+        def.setBpmnProcessId("custom-passport-process-new");
+        def.setFormSchema(schema);
+
+        FormFieldDefinition prev = new FormFieldDefinition();
+        prev.setKey("previousPassportNumber");
+        prev.setType(FormFieldType.TEXT);
+        prev.setRequired(true);
+
+        FormFieldDefinition expiry = new FormFieldDefinition();
+        expiry.setKey("previousPassportExpiry");
+        expiry.setType(FormFieldType.DATE);
+        expiry.setRequired(true);
+
+        FormSchema renewal = new FormSchema();
+        renewal.setTitle("Passport Renewal");
+        renewal.setFields(List.of(prev, expiry));
+
+        def.setTypeFormSchemas(new LinkedHashMap<>(Map.of("RENEWAL", renewal)));
+
+        WorkflowProperties props = new WorkflowProperties();
+        props.setProcessDefinitions(List.of(def));
+        return new FormSchemaService(props);
+    }
+
+    @Test
+    void resolvesTypeSchemaWhenServiceTypeMatches() {
+        FormSchemaService service = typedService();
+
+        // RENEWAL schema requires previousPassportNumber/previousPassportExpiry.
+        service.validateServiceFormData(
+                "custom-passport-process-new", businessServiceId, "Custom Passport", "renewal",
+                Map.of("previousPassportNumber", "P123", "previousPassportExpiry", "2025-01-01"));
+
+        assertThatThrownBy(() -> service.validateServiceFormData(
+                "custom-passport-process-new", businessServiceId, "Custom Passport", "RENEWAL",
+                Map.of("previousPassportNumber", "P123")))
+                .isInstanceOf(CitizenApplicationValidationException.class)
+                .satisfies(ex -> assertThat(
+                        ((CitizenApplicationValidationException) ex).getViolations())
+                        .anyMatch(v -> v.contains("previousPassportExpiry")));
+    }
+
+    @Test
+    void fallsBackToBaseSchemaForUnknownServiceType() {
+        FormSchemaService service = typedService();
+
+        // Base schema has no required fields → validation is a no-op.
+        service.validateServiceFormData(
+                "custom-passport-process-new", businessServiceId, "Custom Passport", "DIPLOMATIC",
+                Map.of("placeOfBirth", "Addis Ababa"));
+    }
+
+    @Test
+    void relaxesWhenNoTypeSchemaAndNoBaseSchema() {
+        FormSchemaService service = typedService();
+
+        // Service without any configured schema → data passes through verbatim.
+        Map<String, Object> vars = service.buildServiceVariables(
+                "process-trade-license", UUID.randomUUID(), "Trade License", "NEW",
+                Map.of("shareCapital", 100_000));
+
+        assertThat(vars).containsEntry("shareCapital", 100_000);
+    }
 }

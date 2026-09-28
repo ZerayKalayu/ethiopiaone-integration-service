@@ -150,6 +150,9 @@ integration:
 
 # ── JWT (local password authentication) ───────────────────────────────────────
 app:
+  cors:
+    # Browser origins allowed to call /api/** (comma separated).
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200,http://localhost:4300}
   jwt:
     secret: ${JWT_SECRET:ZXRoaW9wYSdvbmUtc2VjcmV0LWtleS1mb3Itand0LXRva2VuLWdlbmVyYXRpb24tMjAyNg==}
     expiration-hours: 24
@@ -175,10 +178,137 @@ ethiopiaone:
       - classpath:passport-process-new.bpmn
       - classpath:business-registration.bpmn
       - classpath:business-registration-eligibility.dmn
+      - classpath:Passport_Service_Fee.dmn
     process-definitions:
       - service-category: Immigration
         bpmn-process-id: process-passport-application
         resource: passport-process-new.bpmn
+        # Per-sub-service-type dynamic forms. Keys are the canonical type codes
+        # from public_service_type (NEW, RENEWAL, LOST, DAMAGED, EMERGENCY,
+        # DIPLOMATIC). Submissions carrying a matching serviceType are validated
+        # against — and expanded into — the type-specific schema.
+        type-form-schemas:
+          NEW:
+            title: New Passport
+            fields:
+              - key: passportType
+                label: Passport Type
+                type: ENUM
+                required: true
+                allowed-values: [ORDINARY, STANDARD]
+              - key: placeOfBirth
+                label: Place of Birth
+                type: TEXT
+                required: true
+              - key: nationality
+                label: Nationality
+                type: TEXT
+                required: true
+              - key: occupation
+                label: Occupation
+                type: TEXT
+              - key: heightCm
+                label: Height (cm)
+                type: NUMBER
+                min: 100
+                max: 230
+              - key: maritalStatus
+                label: Marital Status
+                type: ENUM
+                allowed-values: [SINGLE, MARRIED, DIVORCED, WIDOWED]
+          RENEWAL:
+            title: Passport Renewal
+            fields:
+              - key: previousPassportNumber
+                label: Previous Passport Number
+                type: TEXT
+                required: true
+                max-length: 20
+              - key: previousPassportExpiry
+                label: Previous Passport Expiry
+                type: DATE
+                required: true
+              - key: renewalReason
+                label: Renewal Reason
+                type: TEXT
+                required: true
+                max-length: 200
+          LOST:
+            title: Lost Passport Replacement
+            fields:
+              - key: previousPassportNumber
+                label: Previous Passport Number
+                type: TEXT
+                required: true
+                max-length: 20
+              - key: policeReportNumber
+                label: Police Report Number
+                type: TEXT
+                required: true
+              - key: lossLocation
+                label: Location of Loss
+                type: TEXT
+              - key: dateOfLoss
+                label: Date of Loss
+                type: DATE
+          DAMAGED:
+            title: Damaged Passport Replacement
+            fields:
+              - key: previousPassportNumber
+                label: Damaged Passport Number
+                type: TEXT
+                required: true
+                max-length: 20
+              - key: damageDescription
+                label: Damage Description
+                type: TEXT
+                required: true
+                max-length: 300
+              - key: damageType
+                label: Damage Type
+                type: ENUM
+                required: true
+                allowed-values: [WATER, FIRE, TEARING, MUTILATION, OTHER]
+          EMERGENCY:
+            title: Emergency Passport
+            fields:
+              - key: emergencyReason
+                label: Emergency Reason
+                type: TEXT
+                required: true
+                max-length: 300
+              - key: destinationCountry
+                label: Destination Country
+                type: TEXT
+                required: true
+              - key: departureDate
+                label: Departure Date
+                type: DATE
+                required: true
+              - key: contactPhoneNumber
+                label: Emergency Contact Phone
+                type: TEXT
+          DIPLOMATIC:
+            title: Diplomatic Passport
+            fields:
+              - key: diplomaticNoteNumber
+                label: Diplomatic Note Number
+                type: TEXT
+                required: true
+              - key: postingCountry
+                label: Posting Country
+                type: TEXT
+              - key: mission
+                label: Mission / Office
+                type: TEXT
+              - key: passportClassification
+                label: Passport Classification
+                type: ENUM
+                required: true
+                allowed-values: [DIPLOMATIC, OFFICIAL, SERVICE]
+              - key: sponsorOrganization
+                label: Sponsoring Organization
+                type: TEXT
       - service-category: Business
         bpmn-process-id: BusinessRegistration
         resource: business-registration.bpmn
@@ -203,6 +333,391 @@ ethiopiaone:
             businessType: businessType
             companyName: companyName
             shareCapital: shareCapital
+      - service-category: Custom Passport
+        bpmn-process-id: custom-passport-process-new
+        # Same per-type passport forms as the real passport process, so the
+        # custom-engine passport pilot validates and expands typed submissions
+        # identically (custom definitions live in custom_wf_definition).
+        type-form-schemas:
+          NEW:
+            title: New Passport
+            fields:
+              - key: passportType
+                label: Passport Type
+                type: ENUM
+                required: true
+                allowed-values: [ORDINARY, STANDARD]
+              - key: placeOfBirth
+                label: Place of Birth
+                type: TEXT
+                required: true
+              - key: nationality
+                label: Nationality
+                type: TEXT
+                required: true
+              - key: occupation
+                label: Occupation
+                type: TEXT
+              - key: heightCm
+                label: Height (cm)
+                type: NUMBER
+                min: 100
+                max: 230
+              - key: maritalStatus
+                label: Marital Status
+                type: ENUM
+                allowed-values: [SINGLE, MARRIED, DIVORCED, WIDOWED]
+          RENEWAL:
+            title: Passport Renewal
+            fields:
+              - key: previousPassportNumber
+                label: Previous Passport Number
+                type: TEXT
+                required: true
+                max-length: 20
+              - key: previousPassportExpiry
+                label: Previous Passport Expiry
+                type: DATE
+                required: true
+              - key: renewalReason
+                label: Renewal Reason
+                type: TEXT
+                required: true
+                max-length: 200
+          LOST:
+            title: Lost Passport Replacement
+            fields:
+              - key: previousPassportNumber
+                label: Previous Passport Number
+                type: TEXT
+                required: true
+                max-length: 20
+              - key: policeReportNumber
+                label: Police Report Number
+                type: TEXT
+                required: true
+              - key: lossLocation
+                label: Location of Loss
+                type: TEXT
+              - key: dateOfLoss
+                label: Date of Loss
+                type: DATE
+          DAMAGED:
+            title: Damaged Passport Replacement
+            fields:
+              - key: previousPassportNumber
+                label: Damaged Passport Number
+                type: TEXT
+                required: true
+                max-length: 20
+              - key: damageDescription
+                label: Damage Description
+                type: TEXT
+                required: true
+                max-length: 300
+              - key: damageType
+                label: Damage Type
+                type: ENUM
+                required: true
+                allowed-values: [WATER, FIRE, TEARING, MUTILATION, OTHER]
+          EMERGENCY:
+            title: Emergency Passport
+            fields:
+              - key: emergencyReason
+                label: Emergency Reason
+                type: TEXT
+                required: true
+                max-length: 300
+              - key: destinationCountry
+                label: Destination Country
+                type: TEXT
+                required: true
+              - key: departureDate
+                label: Departure Date
+                type: DATE
+                required: true
+              - key: contactPhoneNumber
+                label: Emergency Contact Phone
+                type: TEXT
+          DIPLOMATIC:
+            title: Diplomatic Passport
+            fields:
+              - key: diplomaticNoteNumber
+                label: Diplomatic Note Number
+                type: TEXT
+                required: true
+              - key: postingCountry
+                label: Posting Country
+                type: TEXT
+              - key: mission
+                label: Mission / Office
+                type: TEXT
+              - key: passportClassification
+                label: Passport Classification
+                type: ENUM
+                required: true
+                allowed-values: [DIPLOMATIC, OFFICIAL, SERVICE]
+              - key: sponsorOrganization
+                label: Sponsoring Organization
+                type: TEXT
+      - service-category: Passport with DMN Fee
+        bpmn-process-id: custom-passport-process-new
+        # Same per-type passport forms, with DMN fee calculation
+        type-form-schemas:
+          NEW:
+            title: New Passport
+            fields:
+              - key: passportType
+                label: Passport Type
+                type: ENUM
+                required: true
+                allowed-values: [ORDINARY, STANDARD]
+              - key: placeOfBirth
+                label: Place of Birth
+                type: TEXT
+                required: true
+              - key: nationality
+                label: Nationality
+                type: TEXT
+                required: true
+              - key: occupation
+                label: Occupation
+                type: TEXT
+              - key: heightCm
+                label: Height (cm)
+                type: NUMBER
+                min: 100
+                max: 230
+          RENEWAL:
+            title: Passport Renewal
+            fields:
+              - key: previousPassportNumber
+                label: Previous Passport Number
+                type: TEXT
+                required: true
+                max-length: 20
+              - key: previousPassportExpiry
+                label: Previous Passport Expiry
+                type: DATE
+                required: true
+              - key: renewalReason
+                label: Renewal Reason
+                type: TEXT
+                required: true
+                max-length: 200
+          LOST:
+            title: Lost Passport Replacement
+            fields:
+              - key: previousPassportNumber
+                label: Previous Passport Number
+                type: TEXT
+                required: true
+                max-length: 20
+              - key: policeReportNumber
+                label: Police Report Number
+                type: TEXT
+                required: true
+              - key: lossLocation
+                label: Location of Loss
+                type: TEXT
+              - key: dateOfLoss
+                label: Date of Loss
+                type: DATE
+          DAMAGED:
+            title: Damaged Passport Replacement
+            fields:
+              - key: previousPassportNumber
+                label: Damaged Passport Number
+                type: TEXT
+                required: true
+                max-length: 20
+              - key: damageDescription
+                label: Damage Description
+                type: TEXT
+                required: true
+                max-length: 300
+              - key: damageType
+                label: Damage Type
+                type: ENUM
+                required: true
+                allowed-values: [WATER, FIRE, TEARING, MUTILATION, OTHER]
+          EMERGENCY:
+            title: Emergency Passport
+            fields:
+              - key: emergencyReason
+                label: Emergency Reason
+                type: TEXT
+                required: true
+                max-length: 300
+              - key: destinationCountry
+                label: Destination Country
+                type: TEXT
+                required: true
+              - key: departureDate
+                label: Departure Date
+                type: DATE
+                required: true
+              - key: contactPhoneNumber
+                label: Emergency Contact Phone
+                type: TEXT
+          DIPLOMATIC:
+            title: Diplomatic Passport
+            fields:
+              - key: diplomaticNoteNumber
+                label: Diplomatic Note Number
+                type: TEXT
+                required: true
+              - key: postingCountry
+                label: Posting Country
+                type: TEXT
+              - key: mission
+                label: Mission / Office
+                type: TEXT
+              - key: passportClassification
+                label: Passport Classification
+                type: ENUM
+                required: true
+                allowed-values: [DIPLOMATIC, OFFICIAL, SERVICE]
+              - key: sponsorOrganization
+                label: Sponsoring Organization
+                type: TEXT
+      - service-category: Drivers License
+        bpmn-process-id: process-drivers-license
+        type-form-schemas:
+          NEW:
+            title: New Driving License
+            fields:
+              - key: licenseClass
+                label: License Class
+                type: ENUM
+                required: true
+                allowed-values: [LIGHT, HEAVY, TAXI, BUS, GOODS]
+              - key: drivingSchool
+                label: Driving School
+                type: TEXT
+              - key: medicalReportNumber
+                label: Medical Report Number
+                type: TEXT
+          RENEWAL:
+            title: Driving License Renewal
+            fields:
+              - key: previousLicenseNumber
+                label: Previous License Number
+                type: TEXT
+                required: true
+              - key: medicalReportNumber
+                label: Medical Report Number
+                type: TEXT
+          REPLACEMENT:
+            title: Lost or Damaged Replacement
+            fields:
+              - key: previousLicenseNumber
+                label: Previous License Number
+                type: TEXT
+                required: true
+              - key: policeReportNumber
+                label: Police Report Number
+                type: TEXT
+                required: true
+              - key: replacementReason
+                label: Replacement Reason
+                type: ENUM
+                allowed-values: [LOST, DAMAGED, STOLEN]
+          INTERNATIONAL:
+            title: International Driving Permit
+            fields:
+              - key: nationalLicenseNumber
+                label: National License Number
+                type: TEXT
+                required: true
+              - key: destinationCountry
+                label: Destination Country
+                type: TEXT
+                required: true
+              - key: validityYears
+                label: Validity (years)
+                type: NUMBER
+                min: 1
+                max: 5
+      - service-category: Tax Collection
+        bpmn-process-id: process-tax-collection
+        type-form-schemas:
+          TAX_FILING:
+            title: Tax Filing
+            fields:
+              - key: tin
+                label: TIN
+                type: TEXT
+                required: true
+              - key: taxYear
+                label: Tax Year
+                type: NUMBER
+                required: true
+                min: 2000
+                max: 2100
+              - key: taxType
+                label: Tax Type
+                type: ENUM
+                required: true
+                allowed-values: [INCOME, VAT, PROPERTY, WITHHOLDING, OTHER]
+              - key: grossIncome
+                label: Gross Income
+                type: NUMBER
+                min: 0
+              - key: taxOffice
+                label: Tax Office
+                type: TEXT
+          TAX_AMENDMENT:
+            title: Amended Return
+            fields:
+              - key: tin
+                label: TIN
+                type: TEXT
+                required: true
+              - key: taxYear
+                label: Tax Year
+                type: NUMBER
+                required: true
+                min: 2000
+                max: 2100
+              - key: originalSubmissionReference
+                label: Original Submission Reference
+                type: TEXT
+                required: true
+              - key: amendmentReason
+                label: Amendment Reason
+                type: TEXT
+          TAX_CERTIFICATION:
+            title: Tax Clearance Certificate
+            fields:
+              - key: tin
+                label: TIN
+                type: TEXT
+                required: true
+              - key: certificatePurpose
+                label: Certificate Purpose
+                type: TEXT
+                required: true
+              - key: taxYear
+                label: Tax Year
+                type: NUMBER
+                min: 2000
+                max: 2100
+          TAX_EXEMPTION:
+            title: Tax Exemption
+            fields:
+              - key: tin
+                label: TIN
+                type: TEXT
+                required: true
+              - key: exemptionCategory
+                label: Exemption Category
+                type: ENUM
+                required: true
+                allowed-values: [NON_PROFIT, DIPLOMATIC, INVESTMENT, OTHER]
+              - key: supportingReference
+                label: Supporting Reference
+                type: TEXT
     job-workers:
       - job-type: send-email
         max-jobs-active: 5

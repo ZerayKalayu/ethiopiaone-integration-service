@@ -9,7 +9,7 @@ import java.util.UUID;
 public interface ServiceWorkflowBindingJpaRepository
         extends JpaRepository<ServiceWorkflowBindingJpaEntity, UUID> {
 
-    Optional<ServiceWorkflowBindingJpaEntity> findByServiceId(UUID serviceId);
+    Optional<ServiceWorkflowBindingJpaEntity> findFirstByServiceIdOrderByCreatedAtDesc(UUID serviceId);
 
-    Optional<ServiceWorkflowBindingJpaEntity> findByServiceCategory(String serviceCategory);
+    Optional<ServiceWorkflowBindingJpaEntity> findFirstByServiceCategoryOrderByCreatedAtDesc(String serviceCategory);
 }

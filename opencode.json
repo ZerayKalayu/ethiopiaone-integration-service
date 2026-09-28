@@ -1,0 +1,16 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugin": ["@razroo/opencode-model-fallback"],
+  "model": "opencode/big-pickle",
+  "small_model": "opencode/mimo-v2.6-flash-free",
+  "agent": {
+    "build": {
+      "model": "opencode/big-pickle",
+      "fallback_models": [
+        "opencode/space-bunny-free",
+        "opencode/mimo-v2.6-flash-free",
+        "opencode/ling-3.0-flash-fin-free"
+      ]
+    }
+  }
+}

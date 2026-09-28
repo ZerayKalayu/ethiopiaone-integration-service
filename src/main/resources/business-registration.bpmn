@@ -29,7 +29,7 @@ Business Registration Process
       <bpmn:incoming>Flow_2</bpmn:incoming>
       <bpmn:outgoing>Flow_3</bpmn:outgoing>
     </bpmn:serviceTask>
-<bpmn:exclusiveGateway id="ExclusiveGateway_1" name="Business Type?">
+    <bpmn:exclusiveGateway id="ExclusiveGateway_1" name="Business Type?">
       <bpmn:incoming>Flow_3</bpmn:incoming>
       <bpmn:outgoing>Flow_6a</bpmn:outgoing>
       <bpmn:outgoing>Flow_6b</bpmn:outgoing>
@@ -60,10 +60,8 @@ Business Registration Process
       <bpmn:incoming>Flow_7a</bpmn:incoming>
       <bpmn:incoming>Flow_7b</bpmn:incoming>
       <bpmn:incoming>Flow_7c</bpmn:incoming>
-      <bpmn:outgoing>Flow_7</bpmn:outgoing>
     </bpmn:exclusiveGateway>
     <bpmn:parallelGateway id="ParallelGateway_1" name="Fork">
-      <bpmn:incoming>Flow_7</bpmn:incoming>
       <bpmn:outgoing>Flow_8a</bpmn:outgoing>
       <bpmn:outgoing>Flow_8b</bpmn:outgoing>
     </bpmn:parallelGateway>
@@ -215,7 +213,7 @@ Business Registration Process
       <bpmndi:BPMNShape id="_BPMNShape_ParallelGateway_1" bpmnElement="ParallelGateway_1" isMarkerVisible="true">
         <dc:Bounds x="825" y="193" width="50" height="50" />
         <bpmndi:BPMNLabel>
-          <dc:Bounds x="839" y="251" width="22" height="14" />
+          <dc:Bounds x="793" y="211" width="22" height="14" />
         </bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="_BPMNShape_ServiceTask_5" bpmnElement="ServiceTask_5">
@@ -307,13 +305,9 @@ Business Registration Process
           <dc:Bounds x="567" y="257" width="57" height="14" />
         </bpmndi:BPMNLabel>
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="BPMNEdge_Flow_7" bpmnElement="Flow_7">
-        <di:waypoint x="770" y="118" />
-        <di:waypoint x="825" y="193" />
-      </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="BPMNEdge_Flow_7b" bpmnElement="Flow_7b">
-        <di:waypoint x="770" y="218" />
-        <di:waypoint x="825" y="218" />
+        <di:waypoint x="770" y="200" />
+        <di:waypoint x="843" y="200" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="BPMNEdge_Flow_7c" bpmnElement="Flow_7c">
         <di:waypoint x="770" y="318" />

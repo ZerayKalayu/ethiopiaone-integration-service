@@ -31,12 +31,13 @@ public class ServiceWorkflowBindingRepositoryAdapter
 
     @Override
     public Optional<ServiceWorkflowBinding> findByServiceId(UUID serviceId) {
-        return jpaRepository.findByServiceId(serviceId).map(mapper::toDomain);
+        // findFirst ... keeps the Optional contract resilient if stale duplicates accumulate.
+        return jpaRepository.findFirstByServiceIdOrderByCreatedAtDesc(serviceId).map(mapper::toDomain);
     }
 
     @Override
     public Optional<ServiceWorkflowBinding> findByServiceCategory(String serviceCategory) {
-        return jpaRepository.findByServiceCategory(serviceCategory).map(mapper::toDomain);
+        return jpaRepository.findFirstByServiceCategoryOrderByCreatedAtDesc(serviceCategory).map(mapper::toDomain);
     }
 
     @Override

@@ -8,7 +8,9 @@ import java.util.UUID;
 
 /**
  * An open user task enriched with the business context of the citizen
- * application it belongs to, for the officials' worklist boards.
+ * application it belongs to, for the officials' worklist boards. engineType
+ * distinguishes Camunda-backed tasks ("CAMUNDA") from isolated custom-engine
+ * tasks ("CUSTOM"); instanceKey is only populated for custom tasks.
  */
 public record WorkflowTaskWorklistResponse(
         UUID id,
@@ -25,6 +27,8 @@ public record WorkflowTaskWorklistResponse(
         String serviceName,
         String serviceCategory,
         String applicantFullName,
-        ApplicationStatus applicationStatus
+        ApplicationStatus applicationStatus,
+        String engineType,
+        String instanceKey
 ) {
 }

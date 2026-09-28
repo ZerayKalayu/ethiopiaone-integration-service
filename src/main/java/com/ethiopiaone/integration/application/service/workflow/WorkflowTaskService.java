@@ -20,6 +20,7 @@ import com.ethiopiaone.integration.infrastructure.web.dto.workflow.AllowedTransi
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowAction;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowTaskWorklistResponse;
 import com.ethiopiaone.integration.infrastructure.web.mapper.WorkflowWebMapper;
+import com.ethiopiaone.integration.customwf.domain.model.CustomWfInstance;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -47,6 +48,8 @@ public class WorkflowTaskService {
     private final WorkflowWebMapper webMapper;
     private final TaskNoteService taskNoteService;
     private final com.ethiopiaone.integration.infrastructure.email.TaskNotificationService taskNotificationService;
+    private final com.ethiopiaone.integration.customwf.application.port.out.CustomWfTaskRepository customTaskRepository;
+    private final com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceRepository customInstanceRepository;
 
     public List<WorkflowTask> getOpenTasks() {
         return taskRepository.findAllOpen();
@@ -93,15 +96,137 @@ public class WorkflowTaskService {
                                 a -> a
                         ));
 
+        List<WorkflowTaskWorklistResponse> responses =
+                new java.util.ArrayList<>(webMapper.toWorklistResponses(tasks, applicationsByNumber));
+
+        responses.addAll(customWorklistResponses(assignee, applicationNumber, username));
+
         if (username != null && !username.isBlank()
                 && !workflowProperties.isSuperAdmin(username)) {
             java.util.Set<String> userRoles = workflowProperties.getUserWorkflowRoles(username);
-            tasks = tasks.stream()
-                    .filter(t -> canActOnTask(t, userRoles))
-                    .toList();
+            responses = new java.util.ArrayList<>(responses.stream()
+                    .filter(r -> canActOnWorklistResponse(r, userRoles))
+                    .toList());
         }
 
-        return webMapper.toWorklistResponses(tasks, applicationsByNumber);
+        responses.sort(java.util.Comparator.comparing(
+                WorkflowTaskWorklistResponse::createdAt, java.util.Comparator.nullsLast(
+                        java.util.Comparator.reverseOrder())));
+
+        return responses;
+    }
+
+    private List<WorkflowTaskWorklistResponse> customWorklistResponses(
+            String assignee,
+            String applicationNumber,
+            String username
+    ) {
+        List<com.ethiopiaone.integration.customwf.domain.model.CustomWfTask> customTasks =
+                customTaskRepository.findOpen();
+        if (customTasks.isEmpty()) {
+            return List.of();
+        }
+
+        boolean hasNumber = applicationNumber != null && !applicationNumber.isBlank();
+        boolean hasAssignee = assignee != null && !assignee.isBlank();
+
+        List<com.ethiopiaone.integration.customwf.domain.model.CustomWfTask> filtered = customTasks.stream()
+                .filter(t -> {
+                    CustomWfInstance instance = customInstanceRepository.findById(t.instanceId()).orElse(null);
+                    if (instance == null) {
+                        return false;
+                    }
+                    if (hasNumber && (instance.businessKey() == null
+                            || !applicationNumber.equals(instance.businessKey()))) {
+                        return false;
+                    }
+                    if (hasAssignee && !assignee.equals(t.assignee())) {
+                        return false;
+                    }
+                    return true;
+                })
+                .toList();
+
+        if (filtered.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> instanceIds = filtered.stream()
+                .map(com.ethiopiaone.integration.customwf.domain.model.CustomWfTask::instanceId)
+                .distinct()
+                .toList();
+
+        java.util.Map<Long, String> businessKeyByInstance = new java.util.HashMap<>();
+        for (Long id : instanceIds) {
+            customInstanceRepository.findById(id).ifPresent(i -> businessKeyByInstance.put(id, i.businessKey()));
+        }
+
+        java.util.Map<String, CitizenApplication> appsByNumber = citizenApplicationRepository
+                .findByApplicationNumberIn(
+                        businessKeyByInstance.values().stream().filter(java.util.Objects::nonNull).distinct().toList()
+                )
+                .stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        CitizenApplication::getApplicationNumber, a -> a
+                ));
+
+        List<WorkflowTaskWorklistResponse> out = new java.util.ArrayList<>();
+        for (com.ethiopiaone.integration.customwf.domain.model.CustomWfTask t : filtered) {
+            String businessKey = businessKeyByInstance.get(t.instanceId());
+            CitizenApplication app = businessKey != null ? appsByNumber.get(businessKey) : null;
+            CustomWfInstance instance = customInstanceRepository.findById(t.instanceId()).orElse(null);
+            String instanceKey = instance != null ? instance.instanceKey() : null;
+            out.add(toCustomWorklistResponse(t, businessKey, app, instanceKey));
+        }
+        return out;
+    }
+
+    private WorkflowTaskWorklistResponse toCustomWorklistResponse(
+            com.ethiopiaone.integration.customwf.domain.model.CustomWfTask t,
+            String businessKey,
+            CitizenApplication app,
+            String instanceKey
+    ) {
+        String candidateGroups = t.candidateGroups();
+        String requiredRole = splitFirst(candidateGroups);
+        return new WorkflowTaskWorklistResponse(
+                java.util.UUID.randomUUID(),
+                t.id(),
+                t.instanceId(),
+                t.elementId(),
+                t.taskName(),
+                businessKey,
+                t.assignee(),
+                requiredRole,
+                com.ethiopiaone.integration.customwf.domain.enums.CustomWfTaskState.ASSIGNED.equals(t.state())
+                        ? WorkflowTaskState.ASSIGNED : WorkflowTaskState.CREATED,
+                t.createdAt(),
+                t.claimedAt(),
+                app != null ? app.getServiceName() : null,
+                app != null ? app.getServiceCategory() : null,
+                app != null && app.getApplicantInfo() != null ? app.getApplicantInfo().fullName() : null,
+                app != null ? app.getApplicationStatus() : null,
+                "CUSTOM",
+                instanceKey
+        );
+    }
+
+    private String splitFirst(String candidateGroups) {
+        if (candidateGroups == null || candidateGroups.isBlank()) {
+            return null;
+        }
+        return candidateGroups.split(",")[0].trim();
+    }
+
+    private boolean canActOnWorklistResponse(
+            WorkflowTaskWorklistResponse r,
+            java.util.Set<String> userRoles
+    ) {
+        String group = r.requiredRole() != null ? r.requiredRole() : r.engineType();
+        if (group == null || group.isBlank()) {
+            return true;
+        }
+        return userRoles.contains(group);
     }
 
     private boolean canActOnTask(WorkflowTask task, java.util.Set<String> userRoles) {

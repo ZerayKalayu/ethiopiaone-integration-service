@@ -170,4 +170,11 @@ public class CitizenApplicationJpaEntity {
 
     @Column(name = "bpmn_process_id", length = 255)
     private String bpmnProcessId;
+
+    // ── Engine selection (CAMUNDA or CUSTOM) ───────────────────────────────
+    @Column(name = "engine_type", length = 20)
+    private String engineType;
+
+    @Column(name = "custom_instance_key", length = 64)
+    private String customInstanceKey;
 }

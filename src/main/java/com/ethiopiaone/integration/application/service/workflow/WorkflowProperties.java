@@ -278,6 +278,14 @@ public class WorkflowProperties {
 
         /** Dynamic form schema (JSON-Schema-like) for this service, if any. */
         private FormSchema formSchema;
+
+        /**
+         * Per-service-type form schemas keyed by canonical type code
+         * (e.g. {@code NEW}, {@code RENEWAL}, {@code LOST}). A type-specific
+         * schema takes precedence over {@link #formSchema} for submissions that
+         * carry a matching {@code serviceType}.
+         */
+        private Map<String, FormSchema> typeFormSchemas = new LinkedHashMap<>();
     }
 
     @Getter

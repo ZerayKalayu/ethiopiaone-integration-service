@@ -97,7 +97,9 @@ public class WorkflowWebMapper {
                 application != null ? application.getServiceCategory() : null,
                 application != null && application.getApplicantInfo() != null
                         ? application.getApplicantInfo().fullName() : null,
-                application != null ? application.getApplicationStatus() : null
+                application != null ? application.getApplicationStatus() : null,
+                "CAMUNDA",
+                null
         );
     }
 

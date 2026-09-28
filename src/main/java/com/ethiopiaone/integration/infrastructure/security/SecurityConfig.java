@@ -45,6 +45,10 @@ public class SecurityConfig {
                                 "/v3/api-docs/**"
                         ).permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        // The Workflow Modeler is a desktop-style tool with no login
+                        // screen, so the custom (Camunda-free) engine API it talks to
+                        // is intentionally open. Everything else stays JWT-protected.
+                        .requestMatchers("/api/v1/custom-workflows/**").permitAll()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

@@ -52,6 +52,10 @@ public class CitizenApplication {
     private Long currentUserTaskKey;
     private String bpmnProcessId;
 
+    // ── Engine selection (CAMUNDA or CUSTOM) ────────────────────────────────
+    private String engineType;
+    private String customInstanceKey;
+
     /**
      * Links this application to its running workflow instance and the
      * currently open user task (if any).
@@ -78,6 +82,16 @@ public class CitizenApplication {
     public void updateCurrentTask(UUID workflowTaskId, Long userTaskKey) {
         this.currentWorkflowTaskId = workflowTaskId;
         this.currentUserTaskKey = userTaskKey;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * Marks this application as running on the isolated custom (Camunda-free)
+     * workflow engine and links it to the custom instance key.
+     */
+    public void linkCustomWorkflow(String customInstanceKey) {
+        this.engineType = "CUSTOM";
+        this.customInstanceKey = customInstanceKey;
         this.updatedAt = LocalDateTime.now();
     }
 
@@ -140,6 +154,8 @@ public class CitizenApplication {
                 .processInstanceKey(this.processInstanceKey)
                 .currentUserTaskKey(this.currentUserTaskKey)
                 .bpmnProcessId(this.bpmnProcessId)
+                .engineType(this.engineType)
+                .customInstanceKey(this.customInstanceKey)
                 .build();
     }
 
@@ -191,6 +207,10 @@ public class CitizenApplication {
                 .currentUserTaskKey(this.currentUserTaskKey)
 
                 .bpmnProcessId(this.bpmnProcessId)
+
+                .engineType(this.engineType)
+
+                .customInstanceKey(this.customInstanceKey)
 
                 .serviceId(this.serviceId)
 
