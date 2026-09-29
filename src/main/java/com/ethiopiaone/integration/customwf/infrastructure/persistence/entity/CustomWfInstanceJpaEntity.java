@@ -21,7 +21,10 @@ import java.util.Map;
 @Entity
 @Table(
         name = "custom_wf_instance",
-        indexes = @Index(name = "idx_custom_wf_instance_status", columnList = "status")
+        indexes = {
+                @Index(name = "idx_custom_wf_instance_status", columnList = "status"),
+                @Index(name = "idx_custom_wf_instance_package", columnList = "package_id")
+        }
 )
 @Getter
 @Setter
@@ -46,6 +49,9 @@ public class CustomWfInstanceJpaEntity {
 
     @Column(name = "definition_version", nullable = false)
     private Integer definitionVersion;
+
+    @Column(name = "package_id")
+    private Long packageId;
 
     @Column(name = "business_key", length = 255)
     private String businessKey;

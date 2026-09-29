@@ -63,6 +63,7 @@ public class CustomWfInstanceAdapter
                 .endedAt(i.endedAt())
                 .incidentElementId(i.incidentElementId())
                 .incidentMessage(i.incidentMessage())
+                .packageId(i.packageId())
                 .build();
     }
 
@@ -72,6 +73,6 @@ public class CustomWfInstanceAdapter
                 CustomWfInstanceStatus.valueOf(e.getStatus()),
                 e.getVariables() == null ? Map.of() : e.getVariables(),
                 e.getStartedAt(), e.getEndedAt(),
-                e.getIncidentElementId(), e.getIncidentMessage());
+                e.getIncidentElementId(), e.getIncidentMessage(), e.getPackageId());
     }
 }

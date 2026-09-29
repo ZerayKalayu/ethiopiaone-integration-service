@@ -13,7 +13,9 @@ import java.util.UUID;
         name = "service_workflow_binding",
         indexes = {
                 @Index(name = "idx_service_workflow_binding_category",
-                        columnList = "service_category")
+                        columnList = "service_category"),
+                @Index(name = "idx_swb_package",
+                        columnList = "package_id")
         }
 )
 @Getter
@@ -47,6 +49,12 @@ public class ServiceWorkflowBindingJpaEntity {
 
     @Column(name = "lifecycle_status", nullable = false, length = 20)
     private String lifecycleStatus;
+
+    @Column(name = "package_id")
+    private Long packageId;
+
+    @Column(name = "service_type", length = 50)
+    private String serviceType;
 
     @CreationTimestamp
     @Column(name = "created_at", updatable = false, nullable = false)

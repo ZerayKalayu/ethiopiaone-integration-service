@@ -315,7 +315,7 @@ public class CustomWorkflowEngineService {
                 instance.id(), instance.instanceKey(), instance.definitionId(), instance.definitionKey(),
                 instance.definitionVersion(), instance.businessKey(), status, instance.variables(),
                 instance.startedAt(), java.time.LocalDateTime.now(),
-                null, null);
+                null, null, instance.packageId());
         next = instanceRepository.save(next);
         recordTransition(next, from, type, elementId, message);
         eventNotifier.publishInstance(CustomWfInstanceEvent.of(instance.instanceKey(),

@@ -20,8 +20,8 @@ import java.util.UUID;
 
 /**
  * Resolves the Camunda BPMN process that handles a citizen service and keeps
- * the {@code service_workflow_binding} table in sync with config and deployed
- * definitions. One service -> one process.
+ * the {@code service_workflow_binding} table in sync with deployed definitions.
+ * One service -> one process.
  */
 @Slf4j
 @Service
@@ -35,10 +35,12 @@ public class WorkflowBindingService {
     private final ProcessDefinitionMetadataService processDefinitionMetadataService;
 
     /**
-     * Upserts a binding for every configured process definition. A configured
-     * {@code serviceId} takes precedence; otherwise the binding is keyed by the
-     * service category with a stable synthetic service id so the column stays
-     * non-null and lookup by category keeps working.
+     * Read-only presence check: verifies that every configured process definition
+     * already has a {@code service_workflow_binding} row and warns about the ones
+     * that do not. Per the runtime requirement this never inserts or updates rows —
+     * bindings are created through the admin API, not at boot — and a missing
+     * binding is a configuration problem to surface, never a reason to fail
+     * startup.
      */
     public void seedFromConfig() {
         for (WorkflowProperties.ProcessDefinition configured : workflowProperties.getProcessDefinitions()) {
@@ -47,31 +49,14 @@ public class WorkflowBindingService {
                             ? bindingRepository.findByServiceId(configured.getServiceId())
                             : bindingRepository.findByServiceCategory(configured.getServiceCategory());
 
-            ServiceWorkflowBinding binding = existing.orElseGet(() -> ServiceWorkflowBinding.builder()
-                    .serviceId(configured.getServiceId() != null
-                            ? configured.getServiceId()
-                            : stableServiceId(configured.getServiceCategory()))
-                    .serviceCategory(configured.getServiceCategory())
-                    .serviceName(configured.getServiceCategory())
-                    .build());
-
-            bindingRepository.save(ServiceWorkflowBinding.builder()
-                    .id(binding.getId())
-                    .serviceId(binding.getServiceId())
-                    .serviceCategory(configured.getServiceCategory() != null
-                            ? configured.getServiceCategory()
-                            : binding.getServiceCategory())
-                    .serviceName(configured.getServiceCategory() != null
-                            ? configured.getServiceCategory()
-                            : binding.getServiceName())
-                    .bpmnProcessId(configured.getBpmnProcessId())
-                    .processDefinitionKey(binding.getProcessDefinitionKey())
-                    .active(true)
-                    .lifecycleStatus(binding.getLifecycleStatus() != null
-                            ? binding.getLifecycleStatus() : "ACTIVE")
-                    .createdAt(binding.getCreatedAt())
-                    .updatedAt(LocalDateTime.now())
-                    .build());
+            if (existing.isEmpty()) {
+                log.warn("No service_workflow_binding row for configured process '{}' "
+                                + "(serviceId='{}' serviceCategory='{}'); create it via the admin API "
+                                + "before applications can be dispatched to this process",
+                        configured.getBpmnProcessId(),
+                        configured.getServiceId(),
+                        configured.getServiceCategory());
+            }
         }
     }
 
@@ -138,6 +123,8 @@ public class WorkflowBindingService {
                 .active(true)
                 .lifecycleStatus(binding.getLifecycleStatus() != null
                         ? binding.getLifecycleStatus() : "ACTIVE")
+                .packageId(binding.getPackageId())
+                .serviceType(binding.getServiceType())
                 .createdAt(binding.getCreatedAt())
                 .updatedAt(LocalDateTime.now())
                 .build();
@@ -165,6 +152,8 @@ public class WorkflowBindingService {
                     .processDefinitionKey(binding.getProcessDefinitionKey())
                     .active(binding.isActive())
                     .lifecycleStatus(lifecycleStatus)
+                    .packageId(binding.getPackageId())
+                    .serviceType(binding.getServiceType())
                     .createdAt(binding.getCreatedAt())
                     .updatedAt(LocalDateTime.now())
                     .build());
@@ -239,6 +228,8 @@ public class WorkflowBindingService {
                     .active(true)
                     .lifecycleStatus(bound.getLifecycleStatus() != null
                             ? bound.getLifecycleStatus() : "ACTIVE")
+                    .packageId(bound.getPackageId())
+                    .serviceType(bound.getServiceType())
                     .createdAt(bound.getCreatedAt())
                     .updatedAt(LocalDateTime.now())
                     .build());
@@ -252,10 +243,5 @@ public class WorkflowBindingService {
                 .filter(r -> r != null && !r.isBlank())
                 .findFirst()
                 .orElseGet(() -> workflowProperties.getAutoDeployResource());
-    }
-
-    private UUID stableServiceId(String serviceCategory) {
-        return UUID.nameUUIDFromBytes(
-                ("service-category:" + serviceCategory).getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 }

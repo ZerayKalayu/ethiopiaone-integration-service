@@ -23,6 +23,8 @@ public class ServiceWorkflowBinding {
     private Long processDefinitionKey;
     private boolean active;
     private String lifecycleStatus;
+    private Long packageId;
+    private String serviceType;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

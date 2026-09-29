@@ -129,7 +129,8 @@ public final class InMemoryCustomWfPorts {
             long id = i.id() == null ? seq.incrementAndGet() : i.id();
             CustomWfInstance stored = new CustomWfInstance(id, i.instanceKey(), i.definitionId(),
                     i.definitionKey(), i.definitionVersion(), i.businessKey(), i.status(), i.variables(),
-                    i.startedAt(), i.endedAt(), i.incidentElementId(), i.incidentMessage());
+                    i.startedAt(), i.endedAt(), i.incidentElementId(), i.incidentMessage(),
+                    i.packageId());
             rows.put(id, stored);
             return stored;
         }

@@ -12,6 +12,8 @@ import java.util.stream.Collectors;
  * stored as an immutable snapshot; the engine updates them by saving a new
  * instance row via the repository. {@code incidentElementId}/{@code incidentMessage}
  * populate while the instance is in {@code INCIDENT} state (Operate-style).
+ * {@code packageId} is the workflow package this instance ran under; it stays
+ * {@code null} until the start-time package resolution step pins it.
  */
 public record CustomWfInstance(
         Long id,
@@ -25,7 +27,8 @@ public record CustomWfInstance(
         LocalDateTime startedAt,
         LocalDateTime endedAt,
         String incidentElementId,
-        String incidentMessage
+        String incidentMessage,
+        Long packageId
 ) {
 
     public static CustomWfInstance create(
@@ -49,6 +52,7 @@ public record CustomWfInstance(
                 LocalDateTime.now(),
                 null,
                 null,
+                null,
                 null
         );
     }
@@ -58,13 +62,13 @@ public record CustomWfInstance(
                 businessKey, status, Map.copyOf(variables.entrySet().stream()
                         .filter(e -> e.getValue() != null)
                         .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue))),
-                startedAt, endedAt, incidentElementId, incidentMessage);
+                startedAt, endedAt, incidentElementId, incidentMessage, packageId);
     }
 
     public CustomWfInstance withStatus(CustomWfInstanceStatus status) {
         return new CustomWfInstance(id, instanceKey, definitionId, definitionKey, definitionVersion,
                 businessKey, status, variables, startedAt, endedAt,
-                incidentElementId, incidentMessage);
+                incidentElementId, incidentMessage, packageId);
     }
 
     public CustomWfInstance withStatusAndIncident(
@@ -74,6 +78,6 @@ public record CustomWfInstance(
     ) {
         return new CustomWfInstance(id, instanceKey, definitionId, definitionKey, definitionVersion,
                 businessKey, status, variables, startedAt, endedAt,
-                incidentElementId, incidentMessage);
+                incidentElementId, incidentMessage, packageId);
     }
 }

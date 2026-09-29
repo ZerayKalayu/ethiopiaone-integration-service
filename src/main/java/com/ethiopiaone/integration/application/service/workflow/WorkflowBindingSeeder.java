@@ -7,8 +7,9 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 
 /**
- * Seeds the service_workflow_binding table from the configured process
- * definitions on startup. Idempotent upsert, safe to run on every boot.
+ * On startup, checks that every configured process definition has a
+ * {@code service_workflow_binding} row and warns about the ones that do not.
+ * Read-only: it never inserts or updates bindings, and it never fails startup.
  */
 @Slf4j
 @Component
@@ -19,11 +20,8 @@ public class WorkflowBindingSeeder implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        int before = bindingService.listAll().size();
         bindingService.seedFromConfig();
-        int after = bindingService.listAll().size();
-        if (after > 0) {
-            log.info("Service-workflow bindings seeded: {} (was {})", after, before);
-        }
+        log.info("Service-workflow bindings: {} row(s) in place; configuration checked (read-only)",
+                bindingService.listAll().size());
     }
 }
