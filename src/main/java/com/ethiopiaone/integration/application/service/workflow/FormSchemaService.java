@@ -1,7 +1,13 @@
 // application/service/workflow/FormSchemaService.java
 package com.ethiopiaone.integration.application.service.workflow;
 
+import com.ethiopiaone.integration.customwf.application.port.out.FormDefinitionRepository;
+import com.ethiopiaone.integration.customwf.application.port.out.WfPackageRepository;
+import com.ethiopiaone.integration.customwf.domain.model.FormDefinition;
+import com.ethiopiaone.integration.customwf.domain.enums.WfPackageStatus;
 import com.ethiopiaone.integration.domain.exception.CitizenApplicationValidationException;
+import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
+import com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository;
 import com.ethiopiaone.integration.domain.model.form.FormFieldDefinition;
 import com.ethiopiaone.integration.domain.model.form.FormFieldType;
 import com.ethiopiaone.integration.domain.model.form.FormSchema;
@@ -12,38 +18,37 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
-/**
- * Resolves the dynamic form schema for a public service and validates /
- * expands submitted service form data against it.
- *
- * <p>The schema is owned by the service catalog
- * ({@link WorkflowProperties.ProcessDefinition#getFormSchema()}). When no
- * schema is configured for a service, validation is relaxed (form data is
- * passed through as-is) so existing services keep working unchanged.
- */
 @Service
 public class FormSchemaService {
 
     private final WorkflowProperties workflowProperties;
+    private final FormDefinitionRepository formDefinitionRepository;
+    private final ServiceWorkflowBindingRepository bindingRepository;
+    private final WfPackageRepository packageRepository;
 
-    public FormSchemaService(WorkflowProperties workflowProperties) {
+    public FormSchemaService(WorkflowProperties workflowProperties,
+                             FormDefinitionRepository formDefinitionRepository,
+                             ServiceWorkflowBindingRepository bindingRepository,
+                             WfPackageRepository packageRepository) {
         this.workflowProperties = workflowProperties;
+        this.formDefinitionRepository = formDefinitionRepository;
+        this.bindingRepository = bindingRepository;
+        this.packageRepository = packageRepository;
     }
 
-    /**
-     * Resolves the form schema for a service definition. The most precise key
-     * is the bound BPMN process id (already resolved from the workflow binding
-     * at submission time); when absent, matching falls back to serviceId then
-     * serviceCategory. When a service type is provided, a type-specific schema
-     * (typeFormSchemas) takes precedence over the base schema.
-     */
     public Optional<FormSchema> resolveFor(
             String bpmnProcessId,
             java.util.UUID serviceId,
             String serviceCategory,
             String serviceType
     ) {
+        Optional<FormSchema> fromDb = resolveFromDb(serviceId, serviceType);
+        if (fromDb.isPresent()) {
+            return fromDb;
+        }
+
         if (bpmnProcessId != null) {
             Optional<FormSchema> byProcess = workflowProperties.getProcessDefinitions().stream()
                     .filter(p -> bpmnProcessId.equalsIgnoreCase(p.getBpmnProcessId()))
@@ -67,9 +72,6 @@ public class FormSchemaService {
                 .flatMap(def -> schemaFor(def, serviceType));
     }
 
-    /**
-     * Backward-compatible overload: resolve without process id and service type.
-     */
     public Optional<FormSchema> resolveFor(
             java.util.UUID serviceId,
             String serviceCategory
@@ -77,10 +79,46 @@ public class FormSchemaService {
         return resolveFor(null, serviceId, serviceCategory, null);
     }
 
-    /**
-     * Picks the type-specific schema for a process definition when one matches
-     * the given (canonical uppercase) service type; otherwise the base schema.
-     */
+    private Optional<FormSchema> resolveFromDb(UUID serviceId, String serviceType) {
+        if (serviceId == null) {
+            return Optional.empty();
+        }
+
+        Optional<ServiceWorkflowBinding> bindingOpt = bindingRepository.findByServiceId(serviceId);
+        if (bindingOpt.isEmpty()) {
+            return Optional.empty();
+        }
+
+        ServiceWorkflowBinding binding = bindingOpt.get();
+        Long packageId = binding.getPackageId();
+        if (packageId == null) {
+            return Optional.empty();
+        }
+
+        Optional<com.ethiopiaone.integration.customwf.domain.model.WfPackage> pkgOpt =
+                packageRepository.findById(packageId);
+        if (pkgOpt.isEmpty() || pkgOpt.get().status() != WfPackageStatus.PUBLISHED) {
+            return Optional.empty();
+        }
+
+        String typeCode = serviceType != null ? serviceType.trim().toUpperCase() : null;
+        Optional<FormDefinition> formDefOpt = formDefinitionRepository.findPublishedForService(serviceId, typeCode);
+        if (formDefOpt.isEmpty()) {
+            return Optional.empty();
+        }
+
+        FormDefinition formDef = formDefOpt.get();
+        return Optional.of(toFormSchema(formDef));
+    }
+
+    private FormSchema toFormSchema(FormDefinition formDef) {
+        FormSchema schema = new FormSchema();
+        schema.setTitle(formDef.title());
+        schema.setFields(formDef.fields());
+        schema.setVariableMapping(formDef.variableMapping());
+        return schema;
+    }
+
     private Optional<FormSchema> schemaFor(
             WorkflowProperties.ProcessDefinition definition,
             String serviceType
@@ -99,11 +137,6 @@ public class FormSchemaService {
         return Optional.ofNullable(definition.getFormSchema());
     }
 
-    /**
-     * Validates submitted form data against the resolved schema. When the
-     * service has no configured schema, validation is a no-op. Throws
-     * {@link CitizenApplicationValidationException} listing all violations.
-     */
     public void validateServiceFormData(
             String bpmnProcessId,
             java.util.UUID serviceId,
@@ -151,10 +184,6 @@ public class FormSchemaService {
         }
     }
 
-    /**
-     * {@link #validateServiceFormData(String, java.util.UUID, String, String, Map)}
-     * overload without process id and service type (backward compatible).
-     */
     public void validateServiceFormData(
             java.util.UUID serviceId,
             String serviceCategory,
@@ -163,12 +192,6 @@ public class FormSchemaService {
         validateServiceFormData(null, serviceId, serviceCategory, null, serviceFormData);
     }
 
-    /**
-     * Expands validated submitted form data into process variables per the
-     * schema's variable mapping, coercing values to the declared types. Fields
-     * not declared in the schema pass through unchanged (relaxed mode). When no
-     * schema is configured, the input map is returned verbatim.
-     */
     public Map<String, Object> expandToProcessVariables(
             String bpmnProcessId,
             java.util.UUID serviceId,
@@ -196,10 +219,6 @@ public class FormSchemaService {
         return variables;
     }
 
-    /**
-     * Builds the type-aware schema expansion for a submission. Convenience for
-     * callers that need only the schema-driven expansion.
-     */
     public Map<String, Object> buildServiceVariables(
             String bpmnProcessId,
             java.util.UUID serviceId,
@@ -210,9 +229,6 @@ public class FormSchemaService {
         return expandToProcessVariables(bpmnProcessId, serviceId, serviceCategory, serviceType, serviceFormData);
     }
 
-    /**
-     * Backward-compatible overload without process id and service type.
-     */
     public Map<String, Object> buildServiceVariables(
             java.util.UUID serviceId,
             String serviceCategory,

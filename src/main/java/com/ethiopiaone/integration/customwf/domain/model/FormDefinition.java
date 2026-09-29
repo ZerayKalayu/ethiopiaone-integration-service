@@ -5,6 +5,7 @@ import com.ethiopiaone.integration.domain.model.form.FormFieldDefinition;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -24,6 +25,7 @@ public record FormDefinition(
         Integer version,
         String title,
         List<FormFieldDefinition> fields,
+        Map<String, String> variableMapping,
         FormDefinitionStatus status,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
@@ -31,5 +33,6 @@ public record FormDefinition(
 
     public FormDefinition {
         fields = fields == null ? List.of() : List.copyOf(fields);
+        variableMapping = variableMapping == null ? Map.of() : Map.copyOf(variableMapping);
     }
 }

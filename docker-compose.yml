@@ -254,22 +254,6 @@ services:
       retries: 5
       start_period: 10s
 
-  minio-init:
-    image: quay.io/minio/mc:latest
-    container_name: minio-init
-    depends_on:
-      minio:
-        condition: service_healthy
-    networks:
-      - ethiopiaone-network
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 minioadmin minioadmin &&
-      mc mb --ignore-existing local/citizen-docs &&
-      mc anonymous set download local/citizen-docs &&
-      echo 'MinIO bucket citizen-docs created';
-      "
-
   # ═══════════════════════════════════════════════════════════════════
   # EMAIL (dev SMTP capture)
   # ═══════════════════════════════════════════════════════════════════

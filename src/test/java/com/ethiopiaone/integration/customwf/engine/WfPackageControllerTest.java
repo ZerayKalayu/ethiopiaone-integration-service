@@ -93,7 +93,9 @@ class WfPackageControllerTest {
                 new PackageValidator(List.of(
                         new CustomDecisionEvalHandler(
                                 new CustomWfDmnService(InMemoryPackagePorts.dmns(), new DmnXmlParser()),
-                                new DmnDecisionEvaluator(new FeelScalaEvaluator())),
+                                new DmnDecisionEvaluator(new FeelScalaEvaluator()),
+                                org.mockito.Mockito.mock(com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceRepository.class),
+                                org.mockito.Mockito.mock(com.ethiopiaone.integration.customwf.application.port.out.WfDmnInputBindingRepository.class)),
                         new CustomSendApplicationEmailHandler(null, null),
                         new CustomSimulationServiceTaskHandler())));
 

@@ -27,7 +27,9 @@ final class DecisionEvalHarness {
     private final InMemoryDmnRepository repository = new InMemoryDmnRepository();
     private final CustomWfDmnService dmnService = new CustomWfDmnService(repository, new DmnXmlParser());
     private final CustomDecisionEvalHandler handler = new CustomDecisionEvalHandler(dmnService,
-            new DmnDecisionEvaluator(new FeelScalaEvaluator()));
+            new DmnDecisionEvaluator(new FeelScalaEvaluator()),
+            org.mockito.Mockito.mock(com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceRepository.class),
+            org.mockito.Mockito.mock(com.ethiopiaone.integration.customwf.application.port.out.WfDmnInputBindingRepository.class));
 
     CustomDecisionEvalHandler handler() {
         return handler;

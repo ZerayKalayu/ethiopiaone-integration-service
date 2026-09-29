@@ -21,6 +21,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -61,6 +62,10 @@ public class FormDefinitionJpaEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "fields", nullable = false, columnDefinition = "jsonb")
     private List<FormFieldDefinition> fields;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "variable_mapping", columnDefinition = "jsonb")
+    private Map<String, String> variableMapping;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)

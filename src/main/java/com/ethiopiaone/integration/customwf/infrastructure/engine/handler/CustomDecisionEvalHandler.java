@@ -1,6 +1,8 @@
 package com.ethiopiaone.integration.customwf.infrastructure.engine.handler;
 
 import com.ethiopiaone.integration.customwf.application.port.out.CustomServiceTaskHandler;
+import com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceRepository;
+import com.ethiopiaone.integration.customwf.application.port.out.WfDmnInputBindingRepository;
 import com.ethiopiaone.integration.customwf.application.service.CustomWfDmnService;
 import com.ethiopiaone.integration.customwf.application.service.DmnDecisionEvaluator;
 import com.ethiopiaone.integration.customwf.domain.decision.DecisionEvaluator;
@@ -9,35 +11,17 @@ import com.ethiopiaone.integration.customwf.domain.dmn.DmnEvaluationException;
 import com.ethiopiaone.integration.customwf.domain.dmn.DmnEvaluationResult;
 import com.ethiopiaone.integration.customwf.domain.exception.CustomWorkflowException;
 import com.ethiopiaone.integration.customwf.domain.model.CustomWfDmn;
+import com.ethiopiaone.integration.customwf.domain.model.CustomWfInstance;
+import com.ethiopiaone.integration.customwf.domain.model.WfDmnInputBinding;
+import com.ethiopiaone.integration.customwf.domain.enums.WfDmnInputBindingSource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
-/**
- * Built-in {@code decision-eval} service-task handler — the custom engine's
- * replacement for Camunda's {@code businessRuleTask}/{@code zeebe:calledDecision}.
- * Reads {@code decisionId} (and optional {@code resultVariable}, default
- * {@code decision}) from the node's task headers and merges the outcome
- * into the instance variables. Any evaluation failure propagates as a runtime
- * exception so the engine raises an incident on the active token — including a
- * decision that matches no rule, which is a failure rather than a null result to
- * carry on with.
- *
- * <p>Two sources back a decision id, tried in this order:
- * <ol>
- *   <li>the built-in table in {@link DecisionEvaluator} — kept first so the
- *       decision ids that already run in production keep their exact current
- *       semantics, untouched by anything that lands in the store;</li>
- *   <li>the DB-backed DMN store ({@code custom_wf_dmn}), evaluated by the DMN
- *       kernel ({@link DmnDecisionEvaluator}). This is what makes a real
- *       {@code .dmn} document callable from a BPMN {@code <businessRuleTask>}.</li>
- * </ol>
- * A decision id neither source knows is an error, not a silent skip: the node
- * is wrong and the instance should sit in INCIDENT until it is fixed.
- */
 @Slf4j
 @Component
 public class CustomDecisionEvalHandler implements CustomServiceTaskHandler {
@@ -49,10 +33,16 @@ public class CustomDecisionEvalHandler implements CustomServiceTaskHandler {
 
     private final CustomWfDmnService dmnService;
     private final DmnDecisionEvaluator dmnEvaluator;
+    private final CustomWfInstanceRepository instanceRepository;
+    private final WfDmnInputBindingRepository bindingRepository;
 
-    public CustomDecisionEvalHandler(CustomWfDmnService dmnService, DmnDecisionEvaluator dmnEvaluator) {
+    public CustomDecisionEvalHandler(CustomWfDmnService dmnService, DmnDecisionEvaluator dmnEvaluator,
+                                     CustomWfInstanceRepository instanceRepository,
+                                     WfDmnInputBindingRepository bindingRepository) {
         this.dmnService = dmnService;
         this.dmnEvaluator = dmnEvaluator;
+        this.instanceRepository = instanceRepository;
+        this.bindingRepository = bindingRepository;
     }
 
     @Override
@@ -69,10 +59,72 @@ public class CustomDecisionEvalHandler implements CustomServiceTaskHandler {
         if (decisionId == null || decisionId.isBlank()) {
             throw new CustomWorkflowException("decision-eval: no decisionId configured on the node");
         }
+
+        Map<String, Object> resolvedVariables = resolveDmnInputs(instanceKey, decisionId, variables);
+
         return DecisionEvaluator.supports(decisionId)
-                ? evaluateBuiltIn(decisionId, resultVariable, variables)
-                : evaluateStoredDmn(decisionId, resultVariable, variables == null ? Map.of() : variables,
-                        instanceKey, elementId);
+                ? evaluateBuiltIn(decisionId, resultVariable, resolvedVariables)
+                : evaluateStoredDmn(decisionId, resultVariable, resolvedVariables, instanceKey, elementId);
+    }
+
+    private Map<String, Object> resolveDmnInputs(String instanceKey, String decisionId, Map<String, Object> variables) {
+        Optional<CustomWfInstance> instanceOpt = instanceRepository.findByInstanceKey(instanceKey);
+        if (instanceOpt.isEmpty()) {
+            log.warn("decision-eval: instance not found for key '{}', passing variables through", instanceKey);
+            return variables;
+        }
+
+        CustomWfInstance instance = instanceOpt.get();
+        Long packageId = instance.packageId();
+        if (packageId == null) {
+            return variables;
+        }
+
+        List<WfDmnInputBinding> bindings = bindingRepository.findByPackage(packageId).stream()
+                .filter(b -> decisionId.equals(b.decisionId()))
+                .toList();
+
+        if (bindings.isEmpty()) {
+            log.debug("decision-eval: no bindings for package {} decision '{}', passing variables through", packageId, decisionId);
+            return variables;
+        }
+
+        Map<String, Object> resolved = new HashMap<>(variables);
+        for (WfDmnInputBinding binding : bindings) {
+            Object value = resolveBindingValue(binding, variables);
+            if (value != null) {
+                resolved.put(binding.inputName(), value);
+            }
+        }
+        return resolved;
+    }
+
+    private Object resolveBindingValue(WfDmnInputBinding binding, Map<String, Object> variables) {
+        WfDmnInputBindingSource source = binding.source();
+        if (source == null) {
+            return null;
+        }
+
+        return switch (source) {
+            case FORM_FIELD -> {
+                String formFieldKey = binding.formFieldKey();
+                yield formFieldKey != null ? variables.get(formFieldKey) : null;
+            }
+            case CONSTANT -> binding.constantValue();
+            case DERIVED -> {
+                String derivedFrom = binding.derivedFrom();
+                Map<String, Object> derivedMap = binding.derivedMap();
+                if (derivedFrom == null || derivedMap == null) {
+                    yield null;
+                }
+                Object sourceValue = variables.get(derivedFrom);
+                if (sourceValue == null) {
+                    yield null;
+                }
+                String key = sourceValue.toString();
+                yield derivedMap.getOrDefault(key, sourceValue);
+            }
+        };
     }
 
     private Map<String, Object> evaluateBuiltIn(String decisionId, String resultVariable,
@@ -103,9 +155,6 @@ public class CustomDecisionEvalHandler implements CustomServiceTaskHandler {
                 result.outputValues(), result.hitPolicy(), String.join(", ", result.matchedRuleIds()));
 
         Map<String, Object> output = new HashMap<>();
-        // A real DMN engine publishes every output clause under its own name;
-        // the BPMN resultVariable is then either that name or an alias for the
-        // single output value.
         putAllNonNull(output, result.outputValues());
         aliasResultVariable(output, result, resultVariable, elementId, instanceKey);
         output.put("decisionId", result.decisionId());
@@ -117,12 +166,6 @@ public class CustomDecisionEvalHandler implements CustomServiceTaskHandler {
         return output;
     }
 
-    /**
-     * A table that cannot be evaluated at all is an incident, not a silent pass.
-     * The kernel already refuses an ambiguous outcome (two rules under UNIQUE);
-     * this re-throws it with the node and instance it happened on, so the incident
-     * message names what has to be fixed rather than only the DMN in isolation.
-     */
     private DmnEvaluationResult evaluateOrFail(CustomWfDmn dmn, String decisionId, Map<String, Object> variables,
                                               String instanceKey, String elementId) {
         try {
@@ -133,17 +176,6 @@ public class CustomDecisionEvalHandler implements CustomServiceTaskHandler {
         }
     }
 
-    /**
-     * The node exists to set a variable, so a decision that matches no rule is a
-     * failure: continuing would carry the instance on with a null result — a
-     * missing fee, a missing approval — and the missing input would surface
-     * nowhere until someone read the decision log. The runtime exception is what
-     * {@code CustomWorkflowEngineService} turns into an incident on the token.
-     *
-     * <p>Null inputs alone are not a failure: a NEW passport legitimately prices
-     * without a reason, and the table's {@code -} column says so. What matters is
-     * whether the table had a rule for the combination it was actually given.
-     */
     private void requireOneRule(DmnEvaluationResult result, CustomWfDmn dmn, String resultVariable,
                                 String instanceKey, String elementId) {
         if (!result.matchedRuleIds().isEmpty()) {
@@ -160,12 +192,6 @@ public class CustomDecisionEvalHandler implements CustomServiceTaskHandler {
                 + dmn.version() + " at " + elementId + " (instance " + instanceKey + ")";
     }
 
-    /**
-     * Honours the node's {@code resultVariable}. When the decision already
-     * publishes an output clause of that name there is nothing to do; otherwise
-     * a single-output table is aliased onto it, which is how the built-in
-     * table's one value ends up in the configured variable.
-     */
     private void aliasResultVariable(Map<String, Object> output, DmnEvaluationResult result,
                                      String resultVariable, String elementId, String instanceKey) {
         if (resultVariable == null || resultVariable.isBlank() || output.containsKey(resultVariable)) {
@@ -177,8 +203,6 @@ public class CustomDecisionEvalHandler implements CustomServiceTaskHandler {
                 output.put(resultVariable, only);
                 return;
             }
-            // A rule matched but its output entry is blank or '-' — the instance
-            // moves on with the variable unset, so say so rather than returning quietly.
             log.warn("Custom engine: decision '{}' matched {} but produced no value for resultVariable '{}'"
                             + " at {} (instance {}); the node may route on a variable that is never set",
                     result.decisionId(), String.join(", ", result.matchedRuleIds()),
@@ -190,12 +214,6 @@ public class CustomDecisionEvalHandler implements CustomServiceTaskHandler {
                 resultVariable, elementId, result.decisionId(), result.outputValues().keySet());
     }
 
-    /**
-     * Human-readable outcome, mirroring what the built-in table publishes as
-     * {@code decisionReason} but built from the evaluation trace instead of a
-     * hard-coded sentence. A no-match never reaches here — {@link #requireOneRule}
-     * has already raised the incident — so this always describes a real match.
-     */
     private String reason(DmnEvaluationResult result) {
         return "Decision '" + result.decisionId() + "' (" + result.hitPolicy() + ") matched "
                 + String.join(", ", result.matchedRuleIds()) + " -> " + result.outputValues();

@@ -205,7 +205,7 @@ final class InMemoryPackagePorts {
         public FormDefinition save(FormDefinition form) {
             long id = form.id() == null ? seq.incrementAndGet() : form.id();
             FormDefinition stored = new FormDefinition(id, form.serviceId(), form.serviceType(),
-                    form.version(), form.title(), form.fields(), form.status(),
+                    form.version(), form.title(), form.fields(), form.variableMapping(), form.status(),
                     form.createdAt() == null ? LocalDateTime.now() : form.createdAt(),
                     form.updatedAt() == null ? LocalDateTime.now() : form.updatedAt());
             rows.put(id, stored);

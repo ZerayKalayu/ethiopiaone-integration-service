@@ -56,7 +56,8 @@ public class FormDefinitionService {
      */
     @Transactional
     public FormDefinition create(UUID serviceId, String serviceType, String title,
-                                 List<FormFieldDefinition> fields) {
+                                 List<FormFieldDefinition> fields,
+                                 Map<String, String> variableMapping) {
         if (serviceId == null) {
             throw new CustomWorkflowException("serviceId is required; a form is anchored on its catalog"
                     + " service so no orphan form can exist");
@@ -74,6 +75,7 @@ public class FormDefinitionService {
 
         FormDefinition saved = formRepository.save(new FormDefinition(
                 null, serviceId, type, version, title, fields,
+                variableMapping,
                 FormDefinitionStatus.DRAFT, null, null));
         log.info("Created DRAFT form v{} for service {}{} ({} field(s))",
                 saved.version(), serviceId,
@@ -106,6 +108,7 @@ public class FormDefinitionService {
                     formRepository.save(new FormDefinition(
                             incumbent.id(), incumbent.serviceId(), incumbent.serviceType(),
                             incumbent.version(), incumbent.title(), incumbent.fields(),
+                            incumbent.variableMapping(),
                             FormDefinitionStatus.RETIRED, incumbent.createdAt(), now));
                     log.info("Form {} of service {} retired by the publication of v{}",
                             incumbent.id(), incumbent.serviceId(), form.version());
@@ -113,7 +116,7 @@ public class FormDefinitionService {
 
         FormDefinition published = formRepository.save(new FormDefinition(
                 form.id(), form.serviceId(), form.serviceType(), form.version(), form.title(),
-                form.fields(), FormDefinitionStatus.PUBLISHED, form.createdAt(), now));
+                form.fields(), form.variableMapping(), FormDefinitionStatus.PUBLISHED, form.createdAt(), now));
         log.info("Form {} of service {} published at v{}", id, form.serviceId(), form.version());
         return published;
     }

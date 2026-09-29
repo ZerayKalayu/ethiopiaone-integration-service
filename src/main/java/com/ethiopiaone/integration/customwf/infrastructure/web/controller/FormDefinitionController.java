@@ -55,7 +55,7 @@ public class FormDefinitionController {
     public ResponseEntity<FormResponse> create(@Valid @RequestBody CreateFormRequest request) {
         log.info("Creating DRAFT form for service {} type {}", request.serviceId(), request.serviceType());
         FormDefinition created = formService.create(request.serviceId(), request.serviceType(),
-                request.title(), toFields(request.fields()));
+                request.title(), toFields(request.fields()), request.variableMapping());
         return ResponseEntity.status(HttpStatus.CREATED).body(FormResponse.of(created));
     }
 
@@ -96,7 +96,8 @@ public class FormDefinitionController {
             @NotNull UUID serviceId,
             String serviceType,
             String title,
-            List<@Valid FieldRequest> fields
+            List<@Valid FieldRequest> fields,
+            Map<String, String> variableMapping
     ) {
     }
 

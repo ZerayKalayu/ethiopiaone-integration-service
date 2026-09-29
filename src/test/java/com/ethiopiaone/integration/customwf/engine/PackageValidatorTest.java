@@ -395,7 +395,9 @@ class PackageValidatorTest {
         return List.of(
                 new CustomDecisionEvalHandler(
                         new CustomWfDmnService(InMemoryPackagePorts.dmns(), new DmnXmlParser()),
-                        new DmnDecisionEvaluator(new FeelScalaEvaluator())),
+                        new DmnDecisionEvaluator(new FeelScalaEvaluator()),
+                        org.mockito.Mockito.mock(com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceRepository.class),
+                        org.mockito.Mockito.mock(com.ethiopiaone.integration.customwf.application.port.out.WfDmnInputBindingRepository.class)),
                 new CustomSendApplicationEmailHandler(null, null),
                 new CustomSimulationServiceTaskHandler());
     }
@@ -424,6 +426,7 @@ class PackageValidatorTest {
         }
         return List.of(new FormDefinition(7L, UUID.nameUUIDFromBytes("passport".getBytes(StandardCharsets.UTF_8)),
                 "NEW", 1, "Passport", fields,
+                null,
                 com.ethiopiaone.integration.customwf.domain.enums.FormDefinitionStatus.PUBLISHED, null, null));
     }
 

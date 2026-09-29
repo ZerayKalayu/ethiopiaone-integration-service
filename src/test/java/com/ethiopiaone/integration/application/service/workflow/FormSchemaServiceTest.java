@@ -53,7 +53,10 @@ class FormSchemaServiceTest {
         def.setBpmnProcessId("BusinessRegistration");
         def.setFormSchema(schema);
         props.setProcessDefinitions(List.of(def));
-        return new FormSchemaService(props);
+        return new FormSchemaService(props,
+                org.mockito.Mockito.mock(com.ethiopiaone.integration.customwf.application.port.out.FormDefinitionRepository.class),
+                org.mockito.Mockito.mock(com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository.class),
+                org.mockito.Mockito.mock(com.ethiopiaone.integration.customwf.application.port.out.WfPackageRepository.class));
     }
 
     @Test
@@ -163,7 +166,10 @@ class FormSchemaServiceTest {
 
         WorkflowProperties props = new WorkflowProperties();
         props.setProcessDefinitions(List.of(def));
-        return new FormSchemaService(props);
+        return new FormSchemaService(props,
+                org.mockito.Mockito.mock(com.ethiopiaone.integration.customwf.application.port.out.FormDefinitionRepository.class),
+                org.mockito.Mockito.mock(com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository.class),
+                org.mockito.Mockito.mock(com.ethiopiaone.integration.customwf.application.port.out.WfPackageRepository.class));
     }
 
     @Test
