@@ -1987,6 +1987,25 @@ controller, and the live DB confirms it: `custom_wf_definition` = `t | 41`
   `package_id`/`service_type` back to NULL. All three now carry the existing
   values through.
 
+  - **Re-verified site by site, quoting `WorkflowBindingService.java`.** All
+    three builders assign both columns from the entity already loaded, never a
+    literal and never a default:
+
+    | method | rebuild | `packageId` | `serviceType` | save |
+    |---|---|---|---|---|
+    | `bind` | `:116-130` | `.packageId(binding.getPackageId())` `:126` | `.serviceType(binding.getServiceType())` `:127` | `:132` |
+    | `updateLifecycleStatus` | `:146-159` | `.packageId(binding.getPackageId())` `:155` | `.serviceType(binding.getServiceType())` `:156` | `:146` |
+    | `refreshProcessDefinitionKey` | `:221-235` | `.packageId(bound.getPackageId())` `:231` | `.serviceType(bound.getServiceType())` `:232` | `:221` |
+
+    Note the two sites read from differently-named locals - `binding` in
+    `bind`/`updateLifecycleStatus`, `bound` in
+    `refreshProcessDefinitionKey` (`:218` parameter) - but both resolve to the
+    persisted row, so the carry-forward is genuine in all three.
+    `refreshProcessDefinitionKey` is the one that runs implicitly on every
+    `resolveDefinition` (`:88`), which is why a silent `NULL` there would have
+    been the most damaging of the three.
+
+
 - **Stale metadata left alone on purpose:** `ServiceWorkflowBindingJpaEntity`
   still declares `service_id` as `unique = true`, which V40 drops in favour of
   A6's `UNIQUE NULLS NOT DISTINCT (service_id, service_type)`. The annotation
@@ -2006,20 +2025,56 @@ controller, and the live DB confirms it: `custom_wf_definition` = `t | 41`
   nothing can change during the check any more; the runner delegates and logs
   the existing row count once.
 
-- **`ServiceAutoBindingService.java:55` still calls `UUID.nameUUIDFromBytes`**
-  to derive a service id for a new binding. That is a different code path from
-  the seeder and was left unchanged; reported, not modified.
+- **`ServiceAutoBindingService` no longer synthesises a `service_id`.** It
+  previously called `UUID.nameUUIDFromBytes("service-category:" + category)`
+  (`ServiceAutoBindingService.java:55`). Per the same A13 rule, that is gone:
+  a binding is only created when a real `public_service` row matches the
+  `bpmnProcessId` (`PublicServiceRepository.findByBpmnProcessId`), and its
+  real id becomes the binding's `service_id`. No match = `log.warn` naming the
+  trigger (`deploy` from `WorkflowEngineService:62`, `capture` from
+  `ProcessDefinitionCaptureService:108`), the `bpmnProcessId`, the derived
+  category and the `processDefinitionKey`; the attempt is skipped, nothing is
+  thrown, nothing is inserted. The two public entry points keep their
+  signatures, so neither caller changed. New `ServiceAutoBindingServiceTest`
+  (3 tests) proves a missing `public_service` is skipped, that the saved id is
+  the real catalog id (and never the synthetic `UUID.nameUUIDFromBytes`
+  value), and that an existing category binding short-circuits both the lookup
+  and the write.
 
 - **Tests:** `mvn -q -DskipTests compile` clean. Selector
   `mvn test "-Dtest=com.ethiopiaone.integration.customwf.**,com.ethiopiaone.integration.application.**"`
-  gives 115/115 green (102 customwf + 13 application). New
+  gives **118/118 green (102 customwf + 16 application)**, verified on a
+  `mvn clean` run. The application package is `FormSchemaServiceTest` (9) +
+  `WorkflowBindingServiceTest` (4) + `ServiceAutoBindingServiceTest` (3). New
   `WorkflowBindingServiceTest` (4 tests) proves a missing category binding is
   not inserted, that no synthetic service id is looked up, that an existing
   binding is not rewritten, and that a missing binding does not abort the
   remaining entries.
+
+  - **Count correction.** An earlier note in this same section said 115/115
+    (102 + 13). That figure was taken before `ServiceAutoBindingServiceTest`
+    existed and is superseded by the 118 above.
+
+- **`ServiceAutoBindingServiceTest` is a genuine regression test, not a
+  tautology.** Both of its load-bearing assertions fail against the pre-fix
+  code: the old `autoBind` never called `findByBpmnProcessId` at all, so it
+  would have returned a present `PublicService` from neither test and reached
+  `save` with `UUID.nameUUIDFromBytes("service-category:" + category)` - which
+  trips `verify(bindings, never()).save(...)` in
+  `autoBindSkipsWithoutInsertingWhenNoPublicServiceMatchesTheProcess` and the
+  `isNotEqualTo(synthetic)` assertion in
+  `autoBindUsesTheRealPublicServiceIdAndNeverASyntheticOne`.
 
 - **DEPLOYMENT ORDER: this code must be deployed BEFORE migration B.** Migration
   B adds `fk_swb_service`; if the constraint lands while the old seeder is still
   running, its `service_id`-only inserts violate the FK and the application
   fails to boot with PostgreSQL `23503`. Deploy this change first, then run
   migration B.
+
+- **DEPLOYMENT ORDER (auto-bind): the `ServiceAutoBindingService` change must
+  also ship BEFORE migration B, for the same `fk_swb_service` reason.** The
+  old auto-bind path writes a synthetic `service_id` that does not exist in
+  `public_service`; once `fk_swb_service` is validated, such an insert dies on
+  PostgreSQL `23503`, and since the deploy flow runs it eagerly it would fail
+  an operator deploy. With the fix shipped first, auto-bind only ever writes
+  real `public_service` ids, so the constraint landing afterwards is safe.

@@ -1,16 +1,16 @@
 package com.ethiopiaone.integration.application.service.workflow;
 
+import com.ethiopiaone.integration.application.port.out.PublicServiceRepository;
 import com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository;
 import com.ethiopiaone.integration.domain.model.EngineProcessDefinition;
+import com.ethiopiaone.integration.domain.model.PublicService;
 import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * Creates the {@code service_workflow_binding} that makes a Camunda process
@@ -25,9 +25,12 @@ import java.util.UUID;
  * </ul>
  *
  * <p>Binding is idempotent per derived service category: if a binding already
- * exists for that category it is left untouched. The derived category is a
- * best-effort friendly name from the {@code bpmnProcessId}; an admin can remap
- * it later without losing the captured definition or binding.</p>
+ * exists for that category it is left untouched. A binding is only created
+ * when a real {@code public_service} row matches the {@code bpmnProcessId} —
+ * its id is used as the {@code service_id} (the future {@code fk_swb_service}
+ * target). When no such row exists, the attempt is logged as a WARN and
+ * skipped: no synthetic {@code service_id} is ever invented, matching the A13
+ * rule already applied to {@code seedFromConfig}.</p>
  */
 @Slf4j
 @Service
@@ -35,13 +38,27 @@ import java.util.UUID;
 public class ServiceAutoBindingService {
 
     private final ServiceWorkflowBindingRepository bindingRepository;
+    private final PublicServiceRepository publicServiceRepository;
     private final DefinitionSyncProperties syncProperties;
 
     /**
      * Creates a binding for the given process unless one already exists for the
      * derived service category. Short-circuits when auto-bind is disabled.
+     * Invoked by the deploy flow.
      */
     public void autoBind(String bpmnProcessId, Long processDefinitionKey) {
+        autoBind(bpmnProcessId, processDefinitionKey, "deploy");
+    }
+
+    /**
+     * Convenience overload delegating to {@link #autoBind(String, Long)};
+     * invoked by the capture flow.
+     */
+    void autoBind(EngineProcessDefinition engineDef) {
+        autoBind(engineDef.bpmnProcessId(), engineDef.processDefinitionKey(), "capture");
+    }
+
+    private void autoBind(String bpmnProcessId, Long processDefinitionKey, String trigger) {
         if (!syncProperties.isAutoBind()) {
             log.info("Auto-bind disabled; skipping binding for '{}'", bpmnProcessId);
             return;
@@ -51,10 +68,17 @@ public class ServiceAutoBindingService {
         if (existing.isPresent()) {
             return;
         }
+        Optional<PublicService> catalogService = publicServiceRepository.findByBpmnProcessId(bpmnProcessId);
+        if (catalogService.isEmpty()) {
+            log.warn("No public_service row matches bpmnProcessId='{}' (trigger={}, derived category '{}', "
+                            + "processDefinitionKey={}); skipping auto-bind, no synthetic service id is created",
+                    bpmnProcessId, trigger, category, processDefinitionKey);
+            return;
+        }
+        PublicService catalog = catalogService.get();
         bindingRepository.save(ServiceWorkflowBinding.builder()
-                .serviceId(UUID.nameUUIDFromBytes(
-                        ("service-category:" + category).getBytes(StandardCharsets.UTF_8)))
-                .serviceName(category)
+                .serviceId(catalog.getId())
+                .serviceName(catalog.getName())
                 .serviceCategory(category)
                 .bpmnProcessId(bpmnProcessId)
                 .processDefinitionKey(processDefinitionKey)
@@ -62,14 +86,8 @@ public class ServiceAutoBindingService {
                 .createdAt(LocalDateTime.now())
                 .updatedAt(LocalDateTime.now())
                 .build());
-        log.info("Auto-bound process '{}' to service category '{}'", bpmnProcessId, category);
-    }
-
-    /**
-     * Convenience overload delegating to {@link #autoBind(String, Long)}.
-     */
-    void autoBind(EngineProcessDefinition engineDef) {
-        autoBind(engineDef.bpmnProcessId(), engineDef.processDefinitionKey());
+        log.info("Auto-bound process '{}' to catalog service '{}' (id '{}')",
+                bpmnProcessId, catalog.getName(), catalog.getId());
     }
 
     /**
