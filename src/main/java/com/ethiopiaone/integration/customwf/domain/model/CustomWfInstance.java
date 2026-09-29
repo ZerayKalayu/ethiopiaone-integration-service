@@ -36,7 +36,8 @@ public record CustomWfInstance(
             String definitionKey,
             Integer definitionVersion,
             String businessKey,
-            Map<String, Object> variables
+            Map<String, Object> variables,
+            Long packageId
     ) {
         return new CustomWfInstance(
                 null,
@@ -53,7 +54,7 @@ public record CustomWfInstance(
                 null,
                 null,
                 null,
-                null
+                packageId
         );
     }
 

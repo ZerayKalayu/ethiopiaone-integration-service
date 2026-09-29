@@ -216,7 +216,7 @@ public class CustomWorkflowController {
             return ResponseEntity.badRequest().body(Map.of("error", "variables must be an object"));
         }
         @SuppressWarnings("unchecked") Map<String, Object> v = (Map<String, Object>) vars;
-        CustomWfInstance instance = engine.startInstance(id, businessKey, v);
+        CustomWfInstance instance = engine.startInstance(id, businessKey, v, null);
         return ResponseEntity.ok(Map.of(
                 "instanceKey", instance.instanceKey(),
                 "definitionKey", instance.definitionKey(),

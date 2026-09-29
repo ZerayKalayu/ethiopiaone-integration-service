@@ -97,7 +97,8 @@ public class CitizenWorkflowOrchestrationService {
                     application.getServiceFormData()
             );
             Map<String, Object> variables = buildProcessVariables(application, boundProcessId);
-            return startCustomWorkflowForApplication(application, customDef.get(), variables);
+            Long packageId = bindingOpt.get().getPackageId();
+            return startCustomWorkflowForApplication(application, customDef.get(), variables, packageId);
         }
 
         WorkflowDefinition definition = bindingService.resolveDefinition(application)
@@ -166,11 +167,13 @@ public class CitizenWorkflowOrchestrationService {
     public CitizenApplication startCustomWorkflowForApplication(
             CitizenApplication application,
             CustomWfDefinition definition,
-            Map<String, Object> variables) {
+            Map<String, Object> variables,
+            Long packageId) {
         CustomWfInstance instance = customWorkflowEngineService.startInstance(
                 definition.id(),
                 application.getApplicationNumber(),
-                variables
+                variables,
+                packageId
         );
 
         application.linkCustomWorkflow(instance.instanceKey());

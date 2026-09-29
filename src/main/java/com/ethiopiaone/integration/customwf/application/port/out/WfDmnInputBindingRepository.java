@@ -14,4 +14,12 @@ public interface WfDmnInputBindingRepository {
     List<WfDmnInputBinding> findByPackage(Long packageId);
 
     List<WfDmnInputBinding> saveAll(List<WfDmnInputBinding> bindings);
+
+    /**
+     * Drops every binding of a package, so the bindings endpoint can be
+     * <em>replace</em> rather than append. Without it a binding the caller
+     * removed would keep satisfying validation, and the package would publish
+     * against a DMN input that no longer has a declared source.
+     */
+    void deleteByPackage(Long packageId);
 }

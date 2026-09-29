@@ -125,7 +125,7 @@ class DeployedVersionImmutabilityTest {
     @DisplayName("A running instance keeps the definition version it started with after a draft save")
     void runningInstanceKeepsTheDefinitionItStartedWith() {
         CustomWfDefinition v1 = engine.deploy(KEY, "v1", ORIGINAL_XML);
-        CustomWfInstance instance = engine.startInstance(v1.id(), "APP-1", Map.of());
+        CustomWfInstance instance = engine.startInstance(v1.id(), "APP-1", Map.of(), null);
 
         assertThat(instance.status()).isEqualTo(CustomWfInstanceStatus.ACTIVE);
         List<CustomWfTask> before = tasks.findByInstanceKey(instance.id());
@@ -190,7 +190,7 @@ class DeployedVersionImmutabilityTest {
     @DisplayName("An instance started on v1 keeps running v1 after v2 is deployed")
     void instanceStartedOnV1KeepsRunningV1AfterV2IsDeployed() {
         CustomWfDefinition v1 = engine.deploy(KEY, "v1", ORIGINAL_XML);
-        CustomWfInstance instance = engine.startInstance(v1.id(), "APP-1", Map.of());
+        CustomWfInstance instance = engine.startInstance(v1.id(), "APP-1", Map.of(), null);
         List<CustomWfTask> before = tasks.findByInstanceKey(instance.id());
         assertThat(before).hasSize(1);
 

@@ -164,7 +164,7 @@ public class CustomWorkflowEngineService {
     // ---------- Instance lifecycle ----------
 
     @Transactional
-    public CustomWfInstance startInstance(Long definitionId, String businessKey, Map<String, Object> variables) {
+    public CustomWfInstance startInstance(Long definitionId, String businessKey, Map<String, Object> variables, Long packageId) {
         CustomWfDefinition def = definitionRepository.findById(definitionId)
                 .orElseThrow(() -> new CustomWorkflowException("Definition not found: " + definitionId));
         if (!def.active()) {
@@ -173,7 +173,7 @@ public class CustomWorkflowEngineService {
 
         CustomWfInstance instance = CustomWfInstance.create(
                 def.id(), def.definitionKey(), def.version(), businessKey,
-                variables == null ? Map.of() : variables);
+                variables == null ? Map.of() : variables, packageId);
         instance = instanceRepository.save(instance);
 
         recordTransition(instance, null, CustomWfTransitionType.STARTED, null, null);

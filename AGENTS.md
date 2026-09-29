@@ -2078,3 +2078,382 @@ controller, and the live DB confirms it: `custom_wf_definition` = `t | 41`
   PostgreSQL `23503`, and since the deploy flow runs it eagerly it would fail
   an operator deploy. With the fix shipped first, auto-bind only ever writes
   real `public_service` ids, so the constraint landing afterwards is safe.
+
+## Confirmed facts — PackageDescriptorParser step
+
+- **Read-only step, but not a design step: two new Java files were added.** No
+  migration, no YAML, no entity, and no dependency on `wf_package/*` /
+  `form_definition` / `WfPackage*` from the two previous steps. The descriptor is
+  computed from BPMN/DMN XML on every call, which is Platform Rule 2 (the models
+  are the source of truth for task names, roles and decision references).
+
+- **`PackageDescriptorParser` calls the existing parsers; it re-implements
+  neither extraction.**
+  - BPMN: `bpmnXmlParser.parse(definitionKey, bpmnXml)`
+    (`PackageDescriptorParser.java:81`) returning `CustomWfProcessModel`.
+    `candidateGroups` is therefore read by the single existing
+    `attr(userTask, "candidateGroups")` at **`BpmnXmlParser.java:150`**
+    (method `candidateGroups(Element)` at `:143-154`, namespace
+    `https://ethiopiaone.io/schema/1.0/bpmn`), and `calledDecision` by
+    **`BpmnXmlParser.java:156-174`**, which publishes `decisionId` /
+    `resultVariable` as task headers (`:169`, `:172`) that the descriptor reads
+    back off `CustomWfFlowNode.customHeaders()`.
+  - DMN: `dmnXmlParser.parse(dmnXml)` (`PackageDescriptorParser.java:174`),
+    i.e. the existing `DmnXmlParser` (`…/engine/dmn/parser/DmnXmlParser.java:55`).
+    Input clauses, `typeRef`, outputs and rule cells all come from that model —
+    no second DOM walk of the DMN.
+
+- **`businessRuleTask` cannot be told apart from `serviceTask` downstream.**
+  `BpmnXmlParser.NODE_TYPES` maps both to `CustomWfElementType.SERVICE_TASK`
+  (`BpmnXmlParser.java:41-43`) and the canonical model keeps no other
+  discriminator. So the descriptor has one `serviceTasks` list covering both, and
+  a decision call is identified by a non-null `decisionId` header. A `serviceTask`
+  may also carry a `decisionId` header (see the existing fixture
+  `BpmnXmlParserDecisionTaskTest:29-36`), so the header is a *necessary* signal,
+  not a proof of element type. Noted in the class javadoc.
+
+- **Correction to the step's brief: `BusinessRuleTask_CalculateFee` is NOT in
+  `custom-passport-process-new.bpmn`.** Verified by grep: that file has **0**
+  `businessRuleTask` elements. The element is declared in
+  `custom-passport-process-with-dmn.bpmn:58-64` as
+  `<ethio:calledDecision decisionId="Decision_ServiceFee" resultVariable="serviceFee" />`,
+  and again (under the `zeebe:` namespace) at
+  `custom-passport-process-with-dmn-zeebe.bpmn:38-41`. The two DMN-bearing files
+  are the only ones that call `Decision_ServiceFee`; all five BPMN files live in
+  `src/main/resources/`, and `Passport_Service_Fee.dmn` is there too (not in a
+  modeler submodule). The test therefore parses
+  `custom-passport-process-new.bpmn` for the user tasks and
+  `custom-passport-process-with-dmn.bpmn` for the decision call, rather than
+  asserting a fixture element that does not exist.
+
+- **Both passport BPMN variants carry all 5 user tasks with `candidateGroups`** —
+  `custom-passport-process-new.bpmn` and `custom-passport-process-with-dmn.bpmn`
+  each have `userTask=5`, `businessRuleTask=0/1`, `candidateGroups=5`. Note they
+  share the same `<bpmn:process id="custom-passport-process-new">`
+  (`custom-passport-process-new.bpmn:3`, `custom-passport-process-with-dmn.bpmn:3`),
+  so a descriptor that keys off the process id cannot tell the two apart — only
+  the caller-supplied `definitionKey` does.
+
+- **What the descriptor extracts, and where each piece comes from:**
+  | descriptor field | source |
+  |---|---|
+  | `userTasks[].candidateGroups` | `BpmnXmlParser.java:150`, split on `,` and trimmed so a multi-group task is one value per group (row-per-role, per §5 of the proposal) |
+  | `serviceTasks[].topic` | `BpmnXmlParser.taskTopic` (`:129-141`); a `businessRuleTask` with no `taskDefinition` gets the `DECISION_EVAL_TOPIC = "decision-eval"` default at `:48`/`:107-109` |
+  | `serviceTasks[].decisionId` / `.resultVariable` | `BpmnXmlParser.java:166-172` via `customHeaders` |
+  | `conditionVariables` | `CustomWfSequenceFlow.condition()` (from `BpmnXmlParser.conditionText`, `:199-205`); quoted literals are stripped and `and/or/not/true/false/null` dropped |
+  | `decisions[].hitPolicy` | `DmnDecisionTable.hitPolicy()` — the already-normalised `DmnHitPolicy` enum, not a re-read of the raw attribute |
+  | `decisions[].inputs[].name` / `.typeRef` | `DmnInputClause.expression()` / `.typeRef()` (`DmnXmlParser.parseInput`, `:177-196`) |
+  | `decisions[].inputs[].candidateValues` | distinct non-don't-care cells of that column across `DmnDecisionTable.rules()`, quotes stripped; **not** a rule dump |
+  | `decisions[].outputs[].name` / `.typeRef` | `DmnOutputClause` (`DmnXmlParser.parseOutput`, `:197-205`) |
+
+- **Why candidate values exclude don't-care cells.** `DmnRule.isDontCare(column)`
+  (`domain/dmn/DmnRule.java`) treats `-` and blank as "matches anything", so `-`
+  is not an allowed value. In `Passport_Service_Fee.dmn` this matters: the
+  `NEW PASSPORT` rules have `-` in the `reason` column (`:62, :68, :74`), and
+  including it would present a dash as a legal passport-application reason. The
+  distinct values that remain are `applicationType` → `NEW PASSPORT, RENEWAL,
+  LOST PASSPORT`; `reason` → `EXPIRED, PAGE_RUNOUT, EXPIRED_WITH_CORRECTION,
+  VALID_AND_DAMAGED, DAMAGED_WITH_CORRECTION, LOST, LOST_WITH_CORRECTION`;
+  `processingOption` → `NORMAL, 2 DAYS, 5 DAYS`.
+
+- **Condition variables extracted from `custom-passport-process-new.bpmn`:**
+  `approved, docValid, paymentValid, rejectPermanently, returnTo` — 5, from 12
+  `conditionExpression`s. The gateway *values* `"REVIEW"`, `"PAYMENT"` and
+  `"SUPERVISOR"` at `:147`, `:150`, `:153` are literals on `returnTo` and are
+  correctly not counted as variables.
+
+- **Ordered output is deliberate.** `CustomWfProcessModel` stores nodes and flows
+  with `Map.copyOf` (`CustomWfProcessModel.java:37` and `:41`), whose iteration
+  order is unspecified, so the descriptor sorts tasks by `elementId` and collects
+  condition variables into a `TreeSet`. Without that, the same input could
+  produce differently-ordered descriptors on different JVM runs, which would make
+  any future publish-time comparison unstable.
+
+- **Tests: `mvn -q -DskipTests compile` clean; `mvn test
+  "-Dtest=PackageDescriptorParserTest"` gives 9/9 green.** They run against the
+  real shipped models loaded off the classpath, not re-typed fixtures, so a
+  modeler edit that breaks the descriptor fails the build. Coverage: the 5 user
+  tasks and their `candidateGroups`; the condition variables; the
+  `Decision_ServiceFee` / `serviceFee` resolution from
+  `BusinessRuleTask_CalculateFee`; a plain service task having a topic and no
+  decision; the `UNIQUE` hit policy; the three DMN inputs with `typeRef` and
+  non-empty candidate values; the `serviceFee` output with `typeRef=number`; and
+  a DMN-less parse. The 33000 price is asserted through the **existing**
+  `DmnDecisionEvaluator`, not through a new code path — the descriptor
+  deliberately stops at the vocabulary, and `Rule_Lost_2Days`
+  (`Passport_Service_Fee.dmn:186-191`) is the rule that prices
+  `LOST PASSPORT` / `LOST` / `2 DAYS` at 33000.
+
+- **Not done, and deliberately so:** no `wf_dmn_input_binding` source
+  (`FORM_FIELD` / `DERIVED` / `CONSTANT`) is inferred. Those are per-service
+  choices, and Platform Rule 3 puts them in the DB; the descriptor reports only
+  what the model states. Likewise no package/instance is created or read — nothing
+  in this step touches persistence.
+
+- **Changed files (2 new, 0 modified besides this file):**
+  - `src/main/java/com/ethiopiaone/integration/customwf/infrastructure/engine/parser/PackageDescriptorParser.java` (new)
+  - `src/test/java/com/ethiopiaone/integration/customwf/engine/PackageDescriptorParserTest.java` (new)
+   - `AGENTS.md` (this section)
+
+## Canonical Passport BPMN
+
+**Canonical file: `src/main/resources/custom-passport-process-with-dmn.bpmn`**
+(md5 `7c8abf11b44d3fede91cdb651255f1b8`, 20667 bytes). Read-only step; no code
+changed. The only file edited is this `AGENTS.md`.
+
+### 1. `<bpmn:process id>` — two ids, not three
+
+| file:line | declaration |
+|---|---|
+| `custom-passport-process-new.bpmn:3` | `<bpmn:process id="custom-passport-process-new" name="Passport Application Process (Custom)" isExecutable="true">` |
+| `custom-passport-process-with-dmn.bpmn:3` | `<bpmn:process id="custom-passport-process-new" name="Passport Application Process (Custom)" isExecutable="true">` |
+| `custom-passport-process-with-dmn-zeebe.bpmn:3` | `<bpmn:process id="custom-passport-process-with-dmn" name="Passport Application Process with DMN Fee" isExecutable="true">` |
+
+**Two distinct ids across three files, not three.** The first two share
+`custom-passport-process-new`; the `-zeebe` twin is the only file declaring
+`custom-passport-process-with-dmn`. This is the collision already recorded at
+AGENTS.md:2129-2135 — a descriptor keying off the process id cannot tell the
+first two apart, only the caller-supplied `definitionKey` can.
+
+### 2. `custom_wf_definition` vs. the files on disk (PostgreSQL, read-only)
+
+Queried `service_integration_db` in container `ethiopia-one-postgres`
+(PostgreSQL 16, host port 5433; **no MySQL was used**). 69 rows total; 8 are
+passport-related. md5 taken with PostgreSQL's `md5()` on the stored text; disk
+hashes computed over raw bytes (all three files are LF-only, `crlf=0`, so
+raw-byte and LF-normalised hashes are identical — no line-ending skew).
+
+| definition_key | ver | len | md5(bpmn_xml) | matches file on disk? |
+|---|---|---|---|---|
+| `custom-passport-fee-dmn` | 1 | 20667 | `7c8abf11…` | **`with-dmn.bpmn`, byte-for-byte** |
+| `custom-passport-process-new` | 1 | 19097 | `8fbdb538…` | none |
+| `custom-passport-process-new` | 2 | 19097 | `8fbdb538…` | none (v1==v2) |
+| `custom-passport-process-new` | 3 | 19761 | `23a74667…` | none |
+| `custom-passport-process-new` | 4 | 19617 | `afcd83f5…` | none (19617 ≠ 19627) |
+| `custom-passport-process-new` | 5 | 20667 | `7c8abf11…` | **`with-dmn.bpmn`, byte-for-byte** |
+| `custom-passport-process-with-dmn` | 1 | 20667 | `7c8abf11…` | **`with-dmn.bpmn`, byte-for-byte** |
+| `passport-example-review` | 1 | 6512 | `2f8e8332…` | none |
+
+Disk hashes: `with-dmn.bpmn` = `7c8abf11b44d3fede91cdb651255f1b8` (20667 B);
+`-new.bpmn` = `7044b4fea4bd250968dcb420cc76b3a2` (19627 B);
+`-with-dmn-zeebe.bpmn` = `279e2471b2260bd6dbcf8a6d7a688325` (20892 B).
+
+**Findings:**
+
+- **One file, three keys.** `7c8abf11…` is stored three times under three
+  different `definition_key`s: `custom-passport-fee-dmn` v1,
+  `custom-passport-process-new` v5, and `custom-passport-process-with-dmn` v1.
+  All three rows hold byte-identical XML.
+- **`custom-passport-process-new.bpmn` is deployed NOWHERE.** Its hash
+  `7044b4fe…` matches no row. The deployed key `custom-passport-process-new`
+  v5 is in fact the *with-dmn* model — the name on disk and the name in the DB
+  have diverged. The on-disk `-new.bpmn` is stale relative to what is live.
+- **`-with-dmn-zeebe.bpmn` is in the database not at all** — `279e2471…` matches
+  no row in either table.
+- `active` is `t` on all 8 rows, consistent with AGENTS.md:1924-1927
+  (deploy hardcodes `true`; the column is vacuous).
+
+### 3. The 33000 price — the brief's premise is wrong, and the correction matters
+
+**No `definition_key`/`version` in `custom_wf_definition` priced 33000, and
+neither `DeployedVersionImmutabilityTest` nor `DecisionEvalHarness` did either.**
+
+- `DeployedVersionImmutabilityTest` is a pure unit test over
+  `InMemoryCustomWfPorts` — no Spring, no datasource, no DB. Its key is
+  `immutable-version-process` (`:36`) with inline `ORIGINAL_XML`/`EDITED_XML`
+  text blocks (`:39`, `:65`). It contains the string `33000` nowhere, and it
+  has no fee table.
+- `DecisionEvalHarness` is an offline *fixture*, not a test — an in-memory
+  `CustomWfDmnRepository` (`:27`, `:44-90`). Its `feeTableXml(fee, hitPolicy)`
+  (`:97-121`) **takes the fee as a parameter** and is handed in by the caller;
+  it contains no `33000`.
+
+The 33000 assertions live in two other classes, and both price a **DMN**, from
+the **classpath**, with no database involved:
+
+- `PackageDescriptorParserTest.candidateValuesAreTheVocabularyTheLostPassportFeeRowIsPricedFrom()`
+  (`:139-159`) — loads `custom-passport-process-with-dmn.bpmn` (`:32`) +
+  `Passport_Service_Fee.dmn` (`:33`) via `getClassLoader().getResourceAsStream`
+  (`:180-187`) and evaluates through `DmnDecisionEvaluator` in-process,
+  asserting `serviceFee == 33000` (`:157`) on rule `Rule_Lost_2Days` (`:158`).
+- `CustomDecisionEvalDmnStoreTest.aLostTwoDayApplicationIsPricedByItsOwnRule()`
+  (`:257-265`) — `harness.deploy(resource("Passport_Service_Fee.dmn"))` into the
+  in-memory repo, asserting `33000d` (`:263`).
+
+The value's actual source is the DMN, not any BPMN. In PostgreSQL
+`custom_wf_dmn` it is `dmn_key = 'PassportServiceFee_Definitions'`,
+`decision_ids = {Decision_ServiceFee}`, **v2 active / v1 inactive, both
+md5 `610d54f5e097a4a2dfce4c1758bceba4` (identical)**. `33000` occurs twice in
+that document: `Rule_Ren_VAD_2Days` (`RENEWAL`/`VALID_AND_DAMAGED`/`2 DAYS`) and
+`Rule_Lost_2Days` (`LOST PASSPORT`/`LOST`/`2 DAYS`). On disk the same two
+occurrences are at `Passport_Service_Fee.dmn:150` and `:190`.
+
+Note: `passport-eligibility-fee.dmn` also exists on disk (33000 at `:494`,
+`:534`) but is **not** deployed — it appears in no `custom_wf_dmn` row.
+
+### 4. `-with-dmn-zeebe.bpmn` — unreferenced leftover from the Camunda 8 phase
+
+**Not used by the customwf engine. Nothing in the repo references it by name.**
+
+A repo-wide grep for `custom-passport-process-with-dmn-zeebe` returns hits
+**only inside the file itself** (`:3`, `:179`). No Java, no YAML, no Dockerfile,
+no `pom.xml`, no test. The 4 `auto-deploy-resources` entries in
+`application.yaml` are `passport-process-new.bpmn`, `business-registration.bpmn`,
+`business-registration-eligibility.dmn`, `Passport_Service_Fee.dmn` — the
+twin is not on any of them.
+
+Namespace census explains why it is inert:
+
+| file | `zeebe:` | `ethio:` | `businessRuleTask` |
+|---|---|---|---|
+| `custom-passport-process-new.bpmn` | 0 | 25 | 0 |
+| `custom-passport-process-with-dmn.bpmn` | 0 | 26 | 1 |
+| `custom-passport-process-with-dmn-zeebe.bpmn` | **31** | **0** | 1 |
+
+`BpmnXmlParser` reads roles off the `ethio:` element
+(`candidateGroups(Element)`, `BpmnXmlParser.java:143-154`, the
+`attr(userTask, "candidateGroups")` at `:150`, namespace
+`https://ethiopiaone.io/schema/1.0/bpmn`). A file with **zero** `ethio:`
+occurrences carries no candidate groups for the custom engine to read.
+
+This matches the master log: `E:\projects\AGENTS.md:1085` already records the
+twin as "still in `src/main/resources` and still **not** on the Camunda
+`auto-deploy-resources` list", and `:1010-1013` documents the pair as a
+deliberate `ethio:`/custom-engine + `zeebe:`/Camunda split. The `zeebe:` half
+is the surviving artefact of the earlier Zeebe/Camunda 8 phase; the
+`application.yaml:9-12` block that excludes `CamundaAutoConfiguration` is the
+code-side trace of that phase being switched off.
+
+### 5. Decision
+
+**Treat `custom-passport-process-with-dmn.bpmn` as the canonical Passport
+package BPMN.** It is the one actually deployed and exercised:
+
+1. **Byte-identical to what is live.** md5 `7c8abf11…` is the exact XML stored
+   in `custom_wf_definition` under all three passport keys.
+2. **The only one with the fee path.** It carries
+   `BusinessRuleTask_CalculateFee` → `Decision_ServiceFee` / `serviceFee`
+   (`:58-64`, `<ethio:calledDecision>`); `-new.bpmn` has **0**
+   `businessRuleTask` elements and can price nothing.
+3. **The one the tests pin.** `PackageDescriptorParserTest` hardcodes it at
+   `:32` and parses it in 5 of its 9 tests.
+4. **It is the only one of the three the custom engine can fully read** — it
+   carries all 5 `candidateGroups` on `ethio:` elements.
+
+The names actively mislead and should not be used to pick a file:
+
+- `custom-passport-process-new.bpmn` — sounds canonical, **is not deployed at
+  all**, and has no fee decision. Its DB namesake now points at the with-dmn
+  model.
+- `custom-passport-process-with-dmn-zeebe.bpmn` — the most descriptive name and
+  a dead file; not deployed, not referenced, unparseable by `BpmnXmlParser`'s
+  role path.
+
+**Follow-up worth doing (not done here — read-only step):** `custom-passport-process-new.bpmn`
+and `custom-passport-process-with-dmn-zeebe.bpmn` are unreferenced or
+non-canonical duplicates and are candidates for deletion, and the
+`custom-passport-fee-dmn` / `custom-passport-process-new` v5 rows duplicate
+`custom-passport-process-with-dmn` v1. The §32 orphan note at
+`E:\projects\AGENTS.md:1084` already flags the two non-`custom-passport-process-new`
+rows as unreferenced by any binding.
+
+## Confirmed facts — package authoring, validation and publish gate
+
+Built against the schema in §Schema Proposal (v3) and the canonical
+`custom-passport-process-with-dmn.bpmn`. 32 new tests
+(`PackageValidatorTest` 12, `WfPackageServiceTest` 14, `WfPackageControllerTest`
+6) plus the 9 pre-existing `PackageDescriptorParserTest` all pass.
+
+**The canonical Passport package is publishable, and now that is enforced by a
+test rather than by inspection.** With the real BPMN and the real
+`Passport_Service_Fee.dmn`, a fully bound package has **0 errors**; the only
+findings are **5 warnings** — `approved`, `docValid`, `paymentValid`,
+`rejectPermanently`, `returnTo`, the exclusive-gateway condition variables that
+no task publishes. So the five ERROR checks do not fire on the shipped model,
+which is the point: they are a gate on author mistakes, not a description of the
+live passport flow.
+
+**`Decision_ServiceFee` has 3 inputs** — `applicationType`, `reason`,
+`processingOption` — and all 3 must be sourced for a publish to pass.
+
+**`wf_dmn_input_binding` replacement needs a `flush()` between delete and
+insert, not one.** Hibernate orders INSERTs before DELETEs, so re-saving the same
+`(package_id, decision_id, input_name)` with a changed source trips
+`uq_wf_dmn_input_binding` in the same transaction. `WfDmnInputBindingAdapter
+.deleteByPackage` therefore calls `repo.flush()` after
+`deleteAll(findByPackageIdOrderByIdAsc(...))`; without it the bindings endpoint
+fails on exactly the edit it exists to perform. Cost is one extra flush per
+bindings write.
+
+**A `FORM_FIELD` key is only checkable once some service reaches the package.**
+"Reachable" = `service_workflow_binding.packageId` → `serviceId` →
+`form_definition`, all statuses. With no such service there is no form to check
+against, and the check is skipped — otherwise every package authored before it is
+catalogued would be permanently unpublishable. Once a form *is* reachable the key
+must be in it **even if that form declares no fields**: a freshly created form
+has an empty field list, and an early return on empty keys let the first binding
+against it pass while a second, differently spelled one failed. There is no
+`form_definition_id` on the binding to key off, so "the form it targets" can only
+be resolved by the caller.
+
+**There is no package-scoped finder on `ServiceWorkflowBindingRepository`.**
+`WfPackageService.targetForms` reads `findAll()` and filters in Java rather than
+adding a core-module port method for one call site. Same reason
+`FormDefinitionService` scans `formRepository.list()` instead of
+`findById` — the port has no `findById` either.
+
+**The live security pattern is JWT + role, not JWT + API key.**
+`ApiKeyAuthenticationFilter` is entirely commented out, and
+`SecurityConfig` marks `/api/v1/custom-workflows/**` `permitAll()` for the
+modeler's benefit. The two new controllers are therefore mapped outside that
+prefix and carry the same `@PreAuthorize("hasAnyRole('ROLE_SUPER_ADMIN')")` as
+`ServiceIntegrationController` and `ApiKeyController`. Do not re-enable the
+commented filter to "complete" the pattern.
+
+**`POST /api/v1/packages` requires at least one `dmn` part.** The BPMN goes in
+`bpmn`, DMN graphs are the `dmn` part repeated, and an upload with none is a 400
+naming the part. `WfPackageService.createDraft` still tolerates zero so the shape
+stays constructible by a non-HTTP caller; the mismatch is deliberate and the
+rejection happens at the edge, where "you never sent the file" is a clearer
+message than the later `DECISION_NOT_ATTACHED` it would otherwise cause.
+
+**Publishing retires the incumbent in the same transaction.**
+`uq_wf_package_published` is unique on `package_key WHERE status = 'PUBLISHED'`,
+so a second live version of one key is rejected by the database. `publish()`
+demotes the incumbent itself rather than making the endpoint guess which to
+demote, and refuses to re-publish or re-bind a `RETIRED` package — running
+instances still read its bindings.
+
+**Publishing is refused before the first write.** The `ValidationReport` is
+computed and `PackageValidationFailedException` raised before any status change,
+so "a rejected publish leaves `status` and `published_at` untouched" holds by
+construction rather than by rollback. The controller maps it to **422** with the
+report as the body; `/validate` returns **200** with the same report, because a
+report full of errors is the successful answer to "is this publishable".
+
+**Deploy stays delegated.** `createDraft` calls
+`CustomWorkflowEngineService.deploy` and `CustomWfDmnService.deploy` rather than
+writing `custom_wf_definition` / `custom_wf_dmn` itself, because those are the
+only places that know `max(version) + 1`, `active = true` and the denormalised
+`decision_ids`. Write order is forced by the schema: BPMN row → package row
+(`definition_id` is `NOT NULL` with an FK) → `wf_package_dmn` rows.
+
+**The binding source shape is checked before the write.** `replaceBindings`
+rejects a row that sets two sources at once, or omits the one its source
+requires (`FORM_FIELD.formFieldKey`, `DERIVED.derivedFrom` + a non-null
+`derivedMap`, `CONSTANT.constantValue`) — a 400 naming the row rather than a
+`chk_wf_dmn_binding_shape` violation. `derivedMap` being mandatory for `DERIVED`
+is why an identity remap is written as `{}` instead of left null.
+
+**`PackageDescriptor` carries no topology, so "an earlier task's output" is
+approximated.** The descriptor has tasks and flows but no ordering the validator
+can use, so an input is treated as sourced when *any* task in the descriptor
+publishes a matching `resultVariable`. This is looser than "strictly earlier" and
+will admit a binding that reads a variable produced later in the flow. Fixing it
+means giving the descriptor an execution order; it was left alone here rather than
+patched, because a wrong order is worse than a documented loose one.
+
+**`FormSchemaService` and every runtime form-read path are untouched.** This
+step only adds the authoring and publishing side; reading a form at execution
+time is the separate P6a change.
+

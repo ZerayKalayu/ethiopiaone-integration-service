@@ -25,4 +25,18 @@ public class WfDmnInputBindingAdapter implements WfDmnInputBindingRepository {
         return repo.saveAll(bindings.stream().map(mapper::toEntity).toList())
                 .stream().map(mapper::toDomain).toList();
     }
+
+    /**
+     * {@code flush()} is load-bearing, not tidiness. Hibernate flushes inserts
+     * <em>before</em> deletes, so a caller that deletes and then re-saves the
+     * same {@code (package_id, decision_id, input_name)} would trip
+     * {@code uq_wf_dmn_input_binding} — which is exactly what a replace of a
+     * binding whose source changed does. Forcing the DELETEs out here makes the
+     * delete-then-insert ordering the caller's to reason about.
+     */
+    @Override
+    public void deleteByPackage(Long packageId) {
+        repo.deleteAll(repo.findByPackageIdOrderByIdAsc(packageId));
+        repo.flush();
+    }
 }
