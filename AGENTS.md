@@ -2457,3 +2457,195 @@ patched, because a wrong order is worse than a documented loose one.
 step only adds the authoring and publishing side; reading a form at execution
 time is the separate P6a change.
 
+## Confirmed facts - Flyway chain repair (Sep 30, 2026)
+
+**The chain could not be replayed from an empty database.** Four objects were
+mapped or referenced by the application but created by no migration; they existed
+only because long-lived dev databases had them hand-patched. With
+`ddl-auto: validate` that made every new environment unprovisionable.
+
+| # | object | chain created | entity / dev used |
+|---|---|---|---|
+| 1 | `citizen_applications.application_id` | nothing — but **V21's backfill read it**, aborting the chain at V21 | present, values **distinct from `id`** |
+| 2 | `citizen_applications.review_comment` | nothing | present |
+| 3 | `public_organization` MOR `ac06f126-…` | nothing — V37's TAX insert failed its FK | present |
+| 4 | `citizen_application_status_histories.citizen_application_id` | `application_id` (V11, never renamed) | `citizen_application_id` |
+
+**Files: 2 edited, 2 new, 0 deleted, SQL only** — no Java, no config.
+`V21` backfill wrapped in a `DO $$` guard on `information_schema.columns`;
+`V37` seeds MOR `ON CONFLICT DO NOTHING`; new
+`V42__close_schema_gaps_left_by_hand_patched_databases.sql` adds both
+`citizen_applications` columns, inserts MOR, backfills `application_id` from
+`id` **only where NULL**, and renames the status-history column in a guarded
+`DO` block so PostgreSQL rewrites `fk_status_history_application` for it.
+
+A second gap class needed its own forward migration. V42 made the chain
+*runnable*, but a from-empty replay still produced a schema that differs from
+dev in ways no migration accounts for. New
+`V43__align_api_key_columns_and_add_missing_application_id_index.sql` closes the
+two that are unambiguous — see "V43: what a from-empty replay still got wrong"
+below. It is **forward-only and changes no historical checksum.**
+
+**Read this before touching V21/V37/V42 again:**
+- **V21's guard must stay.** V42 creates `citizen_applications.application_id`
+  but runs *after* V21, so at V21's position the column genuinely does not exist
+  on a fresh database. Skipping is correct there, not data loss — without the
+  column there is no legacy `uploaded_documents` JSONB either; both arrived together.
+- **Editing applied V21/V37 changed their checksums** (V21 `-1145568781 →
+  1749749186`, V37 `-1894594628 → 209144094`) and `validate-on-migrate: true`
+  rejects that. Any future edit to a historical migration needs a `flyway repair`.
+  Original values are the ones recorded in the pre-repair dump's
+  `flyway_schema_history`, not a checksum recomputed from today's files — note
+  `980739999` is **V24**'s original checksum and has nothing to do with V37.
+- **Where the current checksums come from.** The V21/V37 edits were made
+  deliberately so that a `flyway validate` against the live dev database
+  succeeds; dev now records `1749749186` / `209144094` and the working tree
+  reproduces them exactly. **Any other environment still holding
+  `-1145568781` / `-1894594628` will fail validation once these files ship**, and
+  needs a `flyway repair` (or the same hand-patch) before it will start. V43
+  exists precisely so that *this* class of fix does not need repeating.
+- **Running `flyway repair` here:** use the project's own Flyway 10.15.0 via
+  `java -cp` with a throwaway class, taking the classpath from
+  `mvnw.cmd -o dependency:build-classpath -Dmdep.includeScope=runtime`.
+  Hand-picking `flyway-core` + `flyway-database-postgresql` + the Postgres driver
+  is **not** enough — Flyway 10 also needs gson and jackson, and fails at
+  runtime with `NoClassDefFoundError` otherwise. The Maven plugin is not wired
+  into `pom.xml`.
+- **`application_id` is not `id`.** It is the business-facing identifier; `id` is
+  the internal PK (renamed from `internal_id` by V13).
+  `uploaded_documents.application_id` resolves against `application_id`. Dev rows
+  2-5 carry values that differ from `id`, so V42's `WHERE application_id IS NULL`
+  guard left them alone — do not "tidy" that into an unconditional overwrite.
+- **`citizen_application_status_histories` is the trap.** V11:5 creates
+  `application_id`; nothing renames it; the dev DBs have
+  `citizen_application_id`. The *neighbouring* columns are fine — a later
+  migration renames `status` → `application_status` and adds
+  `workflow_step`/`workflow_outcome` — so the application column was the only
+  difference in a full column diff of that table.
+
+**Verification method — reuse it.** Grepping entities against migrations found
+3 of 4 gaps. What found the fourth was booting the app: `ddl-auto: validate`
+reports the **first** mismatched column and stops, so gaps surface one per run.
+A column-by-column `information_schema` diff between a from-empty replay and the
+dev DB enumerates all of them at once. Do this after any migration edit.
+This is the order that works, and the actual observed result of each step:
+
+1. Replay all migrations into a fresh empty DB with the project's own Flyway —
+   **done: 43/43 applied, "now at version v43", second run executed 0.** A
+   clean replay proves the DDL is *valid*, never that it is *right*; steps 2–3
+   are what catch a migration that is merely well-formed.
+2. Diff columns / indexes / constraints against dev — **this is where the
+   original "expect 396 = 396, no differences" claim in this file was wrong.**
+   A post-V42 replay actually differed from dev in **13 columns** (4 API-key
+   enum columns, 9 nullability) and was **missing 1 index**; constraints
+   matched. After V43: indexes and constraints are identical, and the only
+   remaining column differences are the 9 nullability ones left open on
+   purpose. **Do not expect zero differences — expect to justify each one.**
+3. Boot the context against a **fresh empty** DB — expect
+   `Successfully applied … migrations` and **no** `Schema-validation` error.
+   *Observed:* validation passed, then startup failed later on the unrelated
+   Zeebe placeholder below. Reaching the placeholder is the pass condition.
+4. Boot against dev after repair — expect `Successfully validated … migrations`.
+5. Check row counts survived (dev: 101 / 217 / 44 / 8), and on a **restored
+   copy** confirm the same counts after applying the new migration.
+
+**A green empty-database run is the weakest of these checks.** A migration that
+is wrong about the target shape — the wrong type, the wrong nullability, a
+missing index — still applies cleanly to an empty database, and
+`ddl-auto: validate` does not inspect nullability or index presence, which is
+why both survived the V42 verification undetected. Only the diff against a real
+database catches them.
+
+### V43: what a from-empty replay still got wrong
+
+V42 made the chain runnable. It did not make it *correct*: replaying V1→V42 from
+empty produced a schema that still differed from dev, and nothing in the chain
+accounted for the difference.
+
+**1. The four `api_keys` enum columns.** V4 declares `status`, `environment`,
+`integration_type` and `content_type` with the PostgreSQL enum types from V1, so
+a fresh database gets native enum columns. Every long-lived database has had
+them hand-converted to plain `varchar`. The entities demand `varchar` and say why
+— `CitizenApplicationJpaEntity` documents *"Plain VARCHAR - NOT a custom PG enum
+type … Avoids the PostgreSQL custom-enum casting bug"*, and `ApiKeyJpaEntity`
+maps all four `@Enumerated(EnumType.STRING)` with no `columnDefinition`. So a
+fresh database produced precisely the type the code comments warn against.
+V43 converts them to the widths dev uses (`status varchar(30)`,
+`environment varchar(30)`, `integration_type varchar(50)`,
+`content_type varchar(50)`) and resets the `status`/`environment` defaults to
+plain literals, so the columns stop depending on enum types the application no
+longer uses. Both forms yield the same values; the `::api_key_status` cast
+lingering in dev's defaults is a leftover, not a requirement.
+
+**2. `citizen_applications.application_id` had no index.** V42 adds the column
+because V21's backfill reads it, but no migration ever indexed it, while dev has
+had `idx_citizen_app_application_id` since before V40. It is load-bearing, not
+cosmetic: `uploaded_documents.application_id` resolves against this column.
+
+**V43 is guarded, so it is a no-op on dev.** The conversion is keyed on the
+column's *actual* type, so columns already `varchar` are skipped with their
+defaults intact, and the index uses `IF NOT EXISTS`. Verified against a
+restored copy of dev: only V43 was pending, it applied, `api_keys.status` stayed
+`varchar(30)` with its enum default **unchanged**, the index was skipped, and all
+101 `citizen_applications` rows survived. Rehearsing the guarded path matters as
+much as the fresh path — a migration that rewrites dev's defaults would be a
+silent change to 5433.
+
+**What V43 deliberately does not fix.** Nine `citizen_applications` columns
+(`full_name`, `phone_number`, `email`, `region`, `application_number`,
+`application_status`, `applicant_info`, `service_form_data`,
+`uploaded_documents`) are `NOT NULL` in the chain **and** in the entity, but
+nullable in dev, which holds rows violating them: 34 with a null `region`, plus
+`APP-2026-275676` with null `full_name`, `phone_number`, `email` and `region`.
+**Dev is the outlier here, not the chain.** Relaxing the migrations to match
+would entrench the drift and contradict the entity mappings. Converging dev onto
+the chain means cleaning those 37 rows first — a data decision, and a separate
+change. If a future requirement genuinely needs these nullable, fix the entity
+in the same commit as the migration, never the migration alone.
+
+**Before applying V43 to 5433:** take a `pg_dump -Fc` first, and rehearse on a
+restore. The live dev database has **not** had V43 applied.
+
+### Known leftovers (not in scope of the chain repair)
+
+- `scratch_test` — an abandoned 36-table database in the same container with no
+  `flyway_schema_history`, from the V40 raw-SQL work. Nothing depends on it, but
+  dropping it was left as a separate decision.
+- 101 `citizen_applications` rows carry only 89 distinct `application_id`
+  values, with nothing enforcing uniqueness, and `uploaded_documents` has no FK
+  to the application it names. The comment in V42 describing `application_id`
+  as unique is **wrong**; do not rely on it.
+- `citizen_applications.application_number` carries duplicate `UNIQUE` constraints
+  from both V10 and V17.
+- V41's `ALTER TABLE … ADD COLUMN` is unguarded, so it fails against a database
+  where the column already exists.
+
+### Verified backup
+
+A restorable `pg_dump -Fc` of 5433 as it stood after the V21/V37 checksum
+repair and with V42 applied:
+`E:\tmp\backups\service_integration_db_5433_pre-audit_20260930-103730.dump`
+(257,621 bytes, SHA256
+`965732DC67BD9E912758C872630F4C03299F9077C15DFB1C556230BA6CC96730`).
+It has been test-restored and confirmed at 42/42 with matching checksums and
+row counts. `E:\tmp\service_integration_db_dump.sql` is an **older, pre-V40**
+dump — not a backup of the current dev state, and not a rollback target.
+
+
+**Still failing, and it is not the database.**
+`EthiopiaoneIntegrationServiceApplicationTests.contextLoads` errors solely on
+`Could not resolve placeholder 'camunda.client.zeebe.grpc-address'`.
+`CamundaClientConfig` defines a `zeebeClient` bean referencing that property, but
+it is defined **only in `application-docker.yml:66`**, never in `application.yaml`;
+the default profile excludes `CamundaAutoConfiguration` (which would have
+supplied the bean) without replacing it. Pre-existing test-config gap in the
+legacy Camunda/Zeebe path — belongs with the isolated test datasource work, not
+the migration chain. The full default suite also still points `DB_PORT` at the
+stale native PostgreSQL on `5432`; the real dev DB is the container on `5433`.
+
+**Not committed** — everything above is working-tree state, nothing is pushed:
+`AGENTS.md` modified; `V21`, `V37` modified (checksum-bearing); `V42`, `V43`
+untracked. `V42` and `V43` are **not applied to 5433** — dev sits at 42
+migrations. `V42` must reach dev before `V43` is applied, since V43 is a
+forward step that assumes the V42 objects exist.
+
