@@ -90,8 +90,17 @@ VALUES
 ON CONFLICT (service_category, service_type) DO NOTHING;
 
 -- ============================================================
--- 3. TAX catalog branch (uses the existing MOR organization)
+-- 3. TAX catalog branch
 -- ============================================================
+-- The MOR organization is seeded here rather than assumed. It was only ever
+-- present on long-lived development databases (added by hand), so on a database
+-- replayed from empty the TAX_COLLECTION insert below failed its foreign key
+-- against public_organization.
+INSERT INTO public.public_organization (id, code, name, description, is_active)
+VALUES
+    ('ac06f126-6578-41af-93f6-42069090e27f', 'MOR', 'Ministry of Revenues', 'Ministry of Revenues', TRUE)
+ON CONFLICT (code) DO NOTHING;
+
 INSERT INTO public.public_service_category (id, code, name, description, is_active)
 VALUES
     ('aaaaaaa1-0000-0000-0000-000000000009', 'TAX', 'Tax', 'Tax filing, assessment and clearance', TRUE)
