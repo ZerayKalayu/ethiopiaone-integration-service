@@ -298,6 +298,8 @@ public class CustomWorkflowController {
             row.put("state", t.state().name());
             row.put("priority", t.priority());
             row.put("candidateGroups", t.candidateGroups() == null ? "" : t.candidateGroups());
+            row.put("formId", t.formId() == null ? "" : t.formId());
+            row.put("formKey", t.formKey() == null ? "" : t.formKey());
             return row;
         }).toList());
         return ResponseEntity.ok(body);
@@ -375,6 +377,12 @@ public class CustomWorkflowController {
                         "assignee", t.assignee() == null ? "" : t.assignee(),
                         "state", t.state().name(),
                         "priority", t.priority(),
+                        // Lets a client fetch the bound form (GET /api/v1/forms/{id}
+                        // or /by-key/{key}) instead of falling back to a raw variable
+                        // box. Empty string rather than null because Map.of rejects
+                        // null values.
+                        "formId", t.formId() == null ? "" : t.formId(),
+                        "formKey", t.formKey() == null ? "" : t.formKey(),
                         "candidateGroups", t.candidateGroups() == null ? "" : t.candidateGroups()))
                 .toList();
         return ResponseEntity.ok(rows);

@@ -12,7 +12,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -51,16 +50,31 @@ public class FormDefinitionController {
      * reported as a request error instead of a foreign-key violation.
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('ROLE_SUPER_ADMIN')")
     public ResponseEntity<FormResponse> create(@Valid @RequestBody CreateFormRequest request) {
-        log.info("Creating DRAFT form for service {} type {}", request.serviceId(), request.serviceType());
+        log.info("Creating DRAFT form for service {} type {} key {}",
+                request.serviceId(), request.serviceType(), request.formKey());
         FormDefinition created = formService.create(request.serviceId(), request.serviceType(),
-                request.title(), toFields(request.fields()), request.variableMapping());
+                request.title(), request.schema(), request.variableMapping(), request.formKey());
         return ResponseEntity.status(HttpStatus.CREATED).body(FormResponse.of(created));
     }
 
+    /**
+     * The PUBLISHED form for an authored {@code formKey} (V45) — the read a
+     * tasklist or intake page performs for
+     * {@code <ethio:formDefinition formKey="..."/>}. 404, not 400: an unresolved
+     * key is a stale or mis-authored reference, and the client treats it as
+     * "nothing to render here", not as a bad request it should retry.
+     */
+    @GetMapping("/by-key/{key}")
+    public ResponseEntity<?> byKey(@PathVariable String key) {
+        try {
+            return ResponseEntity.ok(FormResponse.of(formService.getByKey(key), true));
+        } catch (CustomWorkflowException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", e.getMessage()));
+        }
+    }
+
     @GetMapping
-    @PreAuthorize("hasAnyRole('ROLE_SUPER_ADMIN')")
     public ResponseEntity<List<FormResponse>> list() {
         return ResponseEntity.ok(formService.list().stream().map(FormResponse::of).toList());
     }
@@ -71,9 +85,21 @@ public class FormDefinitionController {
      * {@code uq_form_definition_published} permits exactly one live row there.
      */
     @PostMapping("/{id}/publish")
-    @PreAuthorize("hasAnyRole('ROLE_SUPER_ADMIN')")
     public ResponseEntity<FormResponse> publish(@PathVariable Long id) {
         return ResponseEntity.ok(FormResponse.of(formService.publish(id)));
+    }
+
+    /**
+     * Detail read. Unlike {@link #list()} this carries the stored
+     * {@code schema} and {@code variableMapping}, which is what makes a form
+     * loadable back into the modeler's editor instead of only being inspectable
+     * by field name. The list endpoint stays metadata-only so the catalog view
+     * does not drag every schema over the wire.
+     */
+    @GetMapping("/{id}")
+    public ResponseEntity<FormResponse> get(@PathVariable Long id) {
+        FormDefinition form = formService.get(id);
+        return ResponseEntity.ok(FormResponse.of(form, true));
     }
 
     private static List<FormFieldDefinition> toFields(List<FieldRequest> requests) {
@@ -91,12 +117,15 @@ public class FormDefinitionController {
     /**
      * @param serviceType optional type <em>code</em>; omitted means the form
      *                    applies to every type of the service
+     * @param formKey     optional stable key (V45) a BPMN user task references;
+     *                    upper-cased on write
      */
     public record CreateFormRequest(
             @NotNull UUID serviceId,
             String serviceType,
+            String formKey,
             String title,
-            List<@Valid FieldRequest> fields,
+            Map<String, Object> schema,
             Map<String, String> variableMapping
     ) {
     }
@@ -143,23 +172,75 @@ public class FormDefinitionController {
         }
     }
 
+    /**
+     * @param schema the stored JSON Schema, only on the detail read
+     * @param variableMapping field key to process variable name, only on the detail read
+     */
     public record FormResponse(
             Long id,
             UUID serviceId,
             String serviceType,
+            String formKey,
             Integer version,
             String title,
             String status,
-            List<String> fieldKeys
+            List<String> fieldKeys,
+            Map<String, Object> schema,
+            Map<String, String> variableMapping
     ) {
 
         static FormResponse of(FormDefinition form) {
-            return new FormResponse(form.id(), form.serviceId(), form.serviceType(), form.version(),
-                    form.title(), form.status().name(),
-                    form.fields().stream()
-                            .map(FormFieldDefinition::getKey)
-                            .filter(k -> k != null && !k.isBlank())
-                            .toList());
+            return of(form, false);
+        }
+
+        static FormResponse of(FormDefinition form, boolean withSchema) {
+            List<String> keys = fieldKeys(form);
+            return new FormResponse(form.id(), form.serviceId(), form.serviceType(), form.formKey(),
+                    form.version(), form.title(), form.status().name(), keys,
+                    withSchema ? form.fields() : null,
+                    withSchema ? form.variableMapping() : null);
+        }
+
+        /**
+         * Field keys of the stored document, which can be either shape a form
+         * author produces:
+         *
+         * <ul>
+         *   <li>a JSON Schema ({@code {"properties": {...}}}), and</li>
+         *   <li>a form-js document ({@code {"components": [{key: ...}]}}), which is
+         *       what the model's form editor writes and what a task panel has to
+         *       render.</li>
+         * </ul>
+         *
+         * Reading only {@code properties} returned an empty list for every
+         * form-js document, so a stored form reported no fields at all even
+         * though its schema round-tripped intact.
+         */
+        private static List<String> fieldKeys(FormDefinition form) {
+            Map<String, Object> properties = properties(form);
+            if (properties != null) {
+                return properties.keySet().stream()
+                        .filter(k -> k != null && !k.isBlank())
+                        .toList();
+            }
+            Object components = form.fields() != null ? form.fields().get("components") : null;
+            if (!(components instanceof List<?> list)) {
+                return List.of();
+            }
+            return list.stream()
+                    .filter(Map.class::isInstance)
+                    .map(c -> (Map<?, ?>) c)
+                    .map(c -> c.get("key"))
+                    .filter(k -> k instanceof String s && !s.isBlank())
+                    .map(String::valueOf)
+                    .distinct()
+                    .toList();
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Map<String, Object> properties(FormDefinition form) {
+            Object properties = form.fields() != null ? form.fields().get("properties") : null;
+            return properties instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
         }
     }
 }

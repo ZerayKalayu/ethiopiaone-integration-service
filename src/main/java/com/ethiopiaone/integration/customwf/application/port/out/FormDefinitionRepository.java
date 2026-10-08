@@ -21,5 +21,13 @@ public interface FormDefinitionRepository {
      */
     Optional<FormDefinition> findPublishedForService(UUID serviceId, String serviceType);
 
+    /**
+     * The PUBLISHED row carrying an authored {@code formKey} (V45), the read a
+     * {@code <ethio:formDefinition formKey="..."/>} reference resolves through.
+     * Empty for a key no published row carries — including the NULL key of
+     * pre-V45 forms, which are not reachable by key at all.
+     */
+    Optional<FormDefinition> findPublishedForKey(String formKey);
+
     List<FormDefinition> list();
 }

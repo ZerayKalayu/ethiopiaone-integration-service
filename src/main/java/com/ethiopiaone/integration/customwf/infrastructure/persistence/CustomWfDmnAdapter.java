@@ -41,6 +41,11 @@ public class CustomWfDmnAdapter implements CustomWfDmnRepository {
         return repo.findLatestActiveByDecisionId(decisionId).map(CustomWfDmnAdapter::toDomain);
     }
 
+    @Override
+    public Optional<CustomWfDmn> findByDmnKeyAndActiveTrue(String dmnKey) {
+        return repo.findByDmnKeyAndActiveTrue(dmnKey).map(CustomWfDmnAdapter::toDomain);
+    }
+
     static CustomWfDmnJpaEntity toEntity(CustomWfDmn d) {
         return CustomWfDmnJpaEntity.builder()
                 .id(d.id())

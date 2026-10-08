@@ -143,4 +143,30 @@ public class CustomWfDmnService {
                 saved.dmnKey(), saved.version(), saved.decisionIds());
         return saved;
     }
+
+    /**
+     * Publishes a DMN definition by setting active = true / status = PUBLISHED.
+     * Retires any incumbent active DMN with the same dmnKey first.
+     */
+    @Transactional
+    public CustomWfDmn publish(Long id) {
+        CustomWfDmn existing = get(id);
+        if (existing.active()) {
+            return existing;
+        }
+        // Retire any incumbent with the same dmnKey that is currently active
+        dmnRepository.findByDmnKeyAndActiveTrue(existing.dmnKey()).ifPresent(incumbent -> {
+            CustomWfDmn retired = new CustomWfDmn(incumbent.id(), incumbent.dmnKey(), incumbent.name(),
+                    incumbent.namespace(), incumbent.version(), incumbent.dmnXml(), incumbent.decisionIds(),
+                    false, incumbent.deployedAt());
+            dmnRepository.save(retired);
+            log.info("DMN '{}' retired by publication of v{}", incumbent.dmnKey(), id);
+        });
+        CustomWfDmn published = new CustomWfDmn(existing.id(), existing.dmnKey(), existing.name(),
+                existing.namespace(), existing.version(), existing.dmnXml(), existing.decisionIds(),
+                true, LocalDateTime.now());
+        CustomWfDmn saved = dmnRepository.save(published);
+        log.info("DMN '{}' published at v{}", existing.dmnKey(), saved.version());
+        return saved;
+    }
 }

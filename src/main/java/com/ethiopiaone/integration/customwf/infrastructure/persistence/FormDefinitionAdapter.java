@@ -38,6 +38,15 @@ public class FormDefinitionAdapter implements FormDefinitionRepository {
     }
 
     @Override
+    public Optional<FormDefinition> findPublishedForKey(String formKey) {
+        if (formKey == null || formKey.isBlank()) {
+            return Optional.empty();
+        }
+        return repo.findByFormKeyAndStatus(formKey.trim(), FormDefinitionStatus.PUBLISHED)
+                .map(mapper::toDomain);
+    }
+
+    @Override
     public List<FormDefinition> list() {
         return repo.findAll().stream().map(mapper::toDomain).toList();
     }

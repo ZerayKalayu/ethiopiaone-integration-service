@@ -1,6 +1,11 @@
 package com.ethiopiaone.integration.application.service.workflow;
 
+import com.ethiopiaone.integration.customwf.domain.enums.FormDefinitionStatus;
+import com.ethiopiaone.integration.customwf.domain.enums.WfPackageStatus;
+import com.ethiopiaone.integration.customwf.domain.model.FormDefinition;
+import com.ethiopiaone.integration.customwf.domain.model.WfPackage;
 import com.ethiopiaone.integration.domain.exception.CitizenApplicationValidationException;
+import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
 import com.ethiopiaone.integration.domain.model.form.FormFieldDefinition;
 import com.ethiopiaone.integration.domain.model.form.FormFieldType;
 import com.ethiopiaone.integration.domain.model.form.FormSchema;
@@ -9,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -210,5 +216,119 @@ class FormSchemaServiceTest {
                 Map.of("shareCapital", 100_000));
 
         assertThat(vars).containsEntry("shareCapital", 100_000);
+    }
+
+    // ── P4: raw PUBLISHED package form for the citizen /apply renderer ─────
+
+    private static final long PUBLISHED_PACKAGE_ID = 42L;
+
+    /**
+     * Service wired only to the DB path: a binding (optionally with a
+     * package_id), a package row, and a published form definition. No YAML
+     * process definitions, so anything the DB misses comes back empty.
+     */
+    private FormSchemaService packageFormService(Long packageId, WfPackageStatus packageStatus,
+                                                  FormDefinition formDef) {
+        var bindings = org.mockito.Mockito.mock(
+                com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository.class);
+        org.mockito.Mockito.when(bindings.findByServiceId(businessServiceId))
+                .thenReturn(Optional.of(ServiceWorkflowBinding.builder()
+                        .id(UUID.randomUUID())
+                        .serviceId(businessServiceId)
+                        .serviceName("Business Registration")
+                        .bpmnProcessId("BusinessRegistration")
+                        .packageId(packageId)
+                        .active(true)
+                        .build()));
+
+        var packages = org.mockito.Mockito.mock(
+                com.ethiopiaone.integration.customwf.application.port.out.WfPackageRepository.class);
+        org.mockito.Mockito.when(packages.findById(PUBLISHED_PACKAGE_ID))
+                .thenReturn(Optional.of(new WfPackage(PUBLISHED_PACKAGE_ID,
+                        "business-registration", "Business Registration", 1,
+                        packageStatus, 7L, null, null, null)));
+
+        var forms = org.mockito.Mockito.mock(
+                com.ethiopiaone.integration.customwf.application.port.out.FormDefinitionRepository.class);
+        org.mockito.Mockito.when(forms.findPublishedForService(businessServiceId, null))
+                .thenReturn(Optional.ofNullable(formDef));
+
+        return new FormSchemaService(new WorkflowProperties(), forms, bindings, packages);
+    }
+
+    /**
+     * A form-js JSON Schema document — `type`/`properties`/`required`, which
+     * `toFormSchema`'s TEXT-only flattening cannot represent but the citizen
+     * renderer needs verbatim.
+     */
+    private FormDefinition publishedIntakeForm() {
+        Map<String, Object> businessType = new LinkedHashMap<>();
+        businessType.put("title", "Business type");
+        businessType.put("type", "string");
+        businessType.put("enum", List.of("sole_proprietorship", "corporation"));
+
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put("businessType", businessType);
+
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("type", "object");
+        raw.put("properties", properties);
+        raw.put("required", List.of("businessType"));
+
+        return new FormDefinition(1L, businessServiceId, null, "BUSINESS_INTAKE", 1,
+                "Business Registration", raw, Map.of("businessType", "businessTypeVar"),
+                FormDefinitionStatus.PUBLISHED, null, null);
+    }
+
+    @Test
+    void resolvesRawPublishedPackageFormUntouched() {
+        FormSchemaService service = packageFormService(
+                PUBLISHED_PACKAGE_ID, WfPackageStatus.PUBLISHED, publishedIntakeForm());
+
+        Optional<FormDefinition> raw = service.resolvePublishedForm(businessServiceId, null);
+
+        assertThat(raw).isPresent();
+        assertThat(raw.get().formKey()).isEqualTo("BUSINESS_INTAKE");
+        assertThat(raw.get().title()).isEqualTo("Business Registration");
+        assertThat(raw.get().fields())
+                .as("enum/required/properties survive - this is what form-js renders")
+                .containsEntry("required", List.of("businessType"));
+        Map<String, Object> properties = (Map<String, Object>) raw.get().fields().get("properties");
+        assertThat(properties).containsKey("businessType");
+        assertThat(raw.get().variableMapping()).containsEntry("businessType", "businessTypeVar");
+    }
+
+    @Test
+    void flattenedViewKeepsWorkingAlongsideTheRawForm() {
+        FormSchemaService service = packageFormService(
+                PUBLISHED_PACKAGE_ID, WfPackageStatus.PUBLISHED, publishedIntakeForm());
+
+        FormSchema flattened = service.resolveFor(businessServiceId, "Business").orElseThrow();
+
+        assertThat(flattened.getFields())
+                .as("catalog fallback path is unchanged by the raw exposure")
+                .extracting(FormFieldDefinition::getKey)
+                .containsExactly("businessType");
+        assertThat(flattened.getFields().get(0).getType())
+                .as("flattening stays lossy (TEXT-only) - form-js consumes the raw form instead")
+                .isEqualTo(FormFieldType.TEXT);
+        assertThat(service.resolvePublishedForm(businessServiceId, null)).isPresent();
+    }
+
+    @Test
+    void rawFormDoesNotResolveForALegacyBindingWithoutPackageId() {
+        FormSchemaService service = packageFormService(null, WfPackageStatus.PUBLISHED, publishedIntakeForm());
+
+        assertThat(service.resolvePublishedForm(businessServiceId, null)).isEmpty();
+        assertThat(service.resolveFor(businessServiceId, "Business")).isEmpty();
+    }
+
+    @Test
+    void rawFormDoesNotResolveWhileThePackageIsNotPublished() {
+        FormSchemaService service = packageFormService(
+                PUBLISHED_PACKAGE_ID, WfPackageStatus.DRAFT, publishedIntakeForm());
+
+        assertThat(service.resolvePublishedForm(businessServiceId, null)).isEmpty();
+        assertThat(service.resolveFor(businessServiceId, "Business")).isEmpty();
     }
 }

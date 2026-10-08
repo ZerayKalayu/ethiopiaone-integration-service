@@ -1,10 +1,13 @@
 package com.ethiopiaone.integration.application.service.workflow;
 
+import com.ethiopiaone.integration.application.port.out.PublicServiceRepository;
 import com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository;
 import com.ethiopiaone.integration.application.port.out.WorkflowDefinitionRepository;
 import com.ethiopiaone.integration.application.port.out.WorkflowEngine;
+import com.ethiopiaone.integration.customwf.domain.exception.CustomWorkflowException;
 import com.ethiopiaone.integration.domain.model.CitizenApplication;
 import com.ethiopiaone.integration.domain.model.DeployedWorkflowDefinition;
+import com.ethiopiaone.integration.domain.model.PublicService;
 import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
 import com.ethiopiaone.integration.domain.model.WorkflowDefinition;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +36,7 @@ public class WorkflowBindingService {
     private final WorkflowEngine workflowEngine;
     private final WorkflowProperties workflowProperties;
     private final ProcessDefinitionMetadataService processDefinitionMetadataService;
+    private final PublicServiceRepository serviceRepository;
 
     /**
      * Read-only presence check: verifies that every configured process definition
@@ -134,6 +138,76 @@ public class WorkflowBindingService {
         definitionRepository.findLatestByBpmnProcessId(bpmnProcessId)
                 .ifPresent(definition -> refreshProcessDefinitionKey(saved, definition));
 
+        return saved;
+    }
+
+    /**
+     * Binds a catalog service to an authored Process Model package (P3): the
+     * write behind {@code POST /api/v1/packages/{id}/service-binding}.
+     *
+     * <p>Upserts the service's {@code service_workflow_binding} row so it
+     * carries {@code package_id} and {@code bpmn_process_id = <definition
+     * key>}. The definition key (not the raw BPMN {@code <process id>}) is
+     * what custom-engine routing matches a bound service on
+     * ({@code findLatestActive(bpmnProcessId)}), and {@code package_id} is
+     * what makes {@code FormSchemaService.resolveFromDb}'s package-scoped path
+     * — binding &rarr; PUBLISHED package &rarr; {@code form_definition} —
+     * fire for the first time.</p>
+     *
+     * <p>Everything else about an existing row is preserved: name, category,
+     * service type, prior Camunda definition key and lifecycle status all
+     * survive, because the 21 legacy rows are exactly what this endpoint is
+     * expected to repoint rather than replace. A brand-new row takes its name
+     * from the catalog and defaults to active/ACTIVE, mirroring {@link #bind}.</p>
+     *
+     * <p>The service must exist in {@code public_service} — the same A1 anchor
+     * rule a form is held to. There is no foreign key on
+     * {@code service_workflow_binding.service_id} yet, so without this check a
+     * typo'd id would store a routing row that silently resolves for nobody.</p>
+     */
+    public ServiceWorkflowBinding bindPackage(UUID serviceId, Long packageId, String bpmnProcessId) {
+        if (serviceId == null) {
+            throw new CustomWorkflowException("serviceId is required; a package is bound to one"
+                    + " catalog service");
+        }
+        if (packageId == null) {
+            throw new CustomWorkflowException("packageId is required; a binding must point at the"
+                    + " package whose definition it routes to");
+        }
+        if (bpmnProcessId == null || bpmnProcessId.isBlank()) {
+            throw new CustomWorkflowException("bpmnProcessId (the package's definition key) is"
+                    + " required; service_workflow_binding.bpmn_process_id is NOT NULL");
+        }
+        PublicService catalogService = serviceRepository.findById(serviceId)
+                .orElseThrow(() -> new CustomWorkflowException(
+                        "No public_service row for " + serviceId + ". Create the catalog service first with"
+                                + " POST /api/v1/catalog/services, then bind the package to it."));
+
+        ServiceWorkflowBinding existing = bindingRepository.findByServiceId(serviceId).orElse(null);
+
+        ServiceWorkflowBinding updated = ServiceWorkflowBinding.builder()
+                .id(existing == null ? null : existing.getId())
+                .serviceId(serviceId)
+                .serviceName(existing != null && existing.getServiceName() != null
+                        ? existing.getServiceName()
+                        : catalogService.getName())
+                .serviceCategory(existing == null ? null : existing.getServiceCategory())
+                .bpmnProcessId(bpmnProcessId)
+                .processDefinitionKey(existing == null ? null : existing.getProcessDefinitionKey())
+                .active(true)
+                .lifecycleStatus(existing != null && existing.getLifecycleStatus() != null
+                        ? existing.getLifecycleStatus()
+                        : "ACTIVE")
+                .packageId(packageId)
+                .serviceType(existing == null ? null : existing.getServiceType())
+                .createdAt(existing == null ? null : existing.getCreatedAt())
+                .updatedAt(LocalDateTime.now())
+                .build();
+
+        ServiceWorkflowBinding saved = bindingRepository.save(updated);
+        log.info("Bound service {} to package {} via definition key '{}' (was bpmn_process_id '{}')",
+                serviceId, packageId, bpmnProcessId,
+                existing == null ? null : existing.getBpmnProcessId());
         return saved;
     }
 

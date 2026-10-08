@@ -1,5 +1,6 @@
 package com.ethiopiaone.integration.application.service.workflow;
 
+import com.ethiopiaone.integration.application.port.out.PublicServiceRepository;
 import com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository;
 import com.ethiopiaone.integration.application.port.out.WorkflowDefinitionRepository;
 import com.ethiopiaone.integration.application.port.out.WorkflowEngine;
@@ -40,7 +41,8 @@ class WorkflowBindingServiceTest {
                 mock(WorkflowDefinitionRepository.class),
                 mock(WorkflowEngine.class),
                 props,
-                mock(ProcessDefinitionMetadataService.class));
+                mock(ProcessDefinitionMetadataService.class),
+                mock(PublicServiceRepository.class));
     }
 
     private static WorkflowProperties.ProcessDefinition processDefinition(

@@ -3,6 +3,7 @@ package com.ethiopiaone.integration.infrastructure.web.controller.catalog;
 import com.ethiopiaone.integration.application.service.catalog.PublicServiceCategoryService;
 import com.ethiopiaone.integration.application.service.catalog.PublicServiceService;
 import com.ethiopiaone.integration.application.service.workflow.FormSchemaService;
+import com.ethiopiaone.integration.customwf.domain.model.FormDefinition;
 import com.ethiopiaone.integration.domain.model.PublicService;
 import com.ethiopiaone.integration.domain.model.PublicServiceCategory;
 import com.ethiopiaone.integration.domain.model.form.FormFieldDefinition;
@@ -88,15 +89,28 @@ public class PublicServiceController {
                 svc.getBpmnProcessId(), svc.getId(),
                 categoryName != null ? categoryName : svc.getName(), type);
 
+        // P4: the raw PUBLISHED package form rides along so the citizen /apply
+        // page can render it losslessly with form-js; `fields` alone stays the
+        // fallback (YAML-configured services never produce a raw document).
+        Optional<FormDefinition> publishedForm = formSchemaService.resolvePublishedForm(svc.getId(), type);
+
         List<ServiceFormSchemaResponse.Field> fields = schema
                 .map(s -> s.getFields().stream()
                         .map(PublicServiceController::toField)
                         .toList())
                 .orElse(List.of());
-        boolean configured = schema.map(s -> !s.getFields().isEmpty()).orElse(false);
+        // A form-js `components` document flattens to zero fields but is still
+        // perfectly renderable, so a raw hit alone also means "configured".
+        boolean configured = schema.map(s -> !s.getFields().isEmpty()).orElse(false)
+                || publishedForm.isPresent();
         return ResponseEntity.ok(new ServiceFormSchemaResponse(
                 svc.getId(), categoryName, svc.getBpmnProcessId(), type,
-                schema.map(FormSchema::getTitle).orElse(null), configured, fields));
+                publishedForm.map(FormDefinition::title)
+                        .or(() -> schema.map(FormSchema::getTitle))
+                        .orElse(null),
+                configured, fields,
+                publishedForm.map(FormDefinition::fields).orElse(null),
+                publishedForm.map(FormDefinition::formKey).orElse(null)));
     }
 
     private static ServiceFormSchemaResponse.Field toField(FormFieldDefinition f) {

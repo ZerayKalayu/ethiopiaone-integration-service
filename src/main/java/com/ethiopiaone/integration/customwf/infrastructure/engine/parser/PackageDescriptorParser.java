@@ -85,7 +85,7 @@ public class PackageDescriptorParser {
         for (CustomWfFlowNode node : model.nodes().values()) {
             if (node.type() == CustomWfElementType.USER_TASK) {
                 userTasks.add(new UserTaskDescriptor(
-                        node.id(), node.name(), candidateGroups(node.candidateGroups())));
+                        node.id(), node.name(), candidateGroups(node.candidateGroups()), node.formKey()));
             } else if (node.type() == CustomWfElementType.SERVICE_TASK) {
                 serviceTasks.add(new ServiceTaskDescriptor(
                         node.id(),
@@ -225,8 +225,18 @@ public class PackageDescriptorParser {
         return value;
     }
 
-    /** A task a citizen or an operator has to act on, and the groups allowed to. */
-    public record UserTaskDescriptor(String elementId, String name, List<String> candidateGroups) {
+    /**
+     * A task a citizen or an operator has to act on, and the groups allowed to.
+     *
+     * @param formKey the authored key of the form bound through
+     *                {@code <ethio:formDefinition formKey="..."/>} (V45), or
+     *                {@code null} when the task binds none (or only the legacy
+     *                numeric {@code formId})
+     */
+    public record UserTaskDescriptor(String elementId,
+                                     String name,
+                                     List<String> candidateGroups,
+                                     String formKey) {
 
         public UserTaskDescriptor {
             candidateGroups = candidateGroups == null ? List.of() : List.copyOf(candidateGroups);

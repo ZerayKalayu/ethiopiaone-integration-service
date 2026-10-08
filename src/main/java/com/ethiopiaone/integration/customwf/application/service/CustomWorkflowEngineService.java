@@ -534,7 +534,8 @@ result = serviceTaskDispatcher.dispatch(
         switch (target.type()) {
             case USER_TASK -> {
                 CustomWfTask task = CustomWfTask.create(instance.id(), token.id(),
-                        target.id(), target.name(), target.candidateGroups());
+                        target.id(), target.name(), target.candidateGroups(), target.formId(),
+                        target.formKey());
                 taskRepository.save(task);
                 log.info("Custom engine: instance {} created user task '{}' ({})",
                         instance.instanceKey(), task.taskName(), task.id());

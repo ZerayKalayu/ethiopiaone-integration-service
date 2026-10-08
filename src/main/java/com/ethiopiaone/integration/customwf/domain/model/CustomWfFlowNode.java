@@ -19,6 +19,8 @@ public record CustomWfFlowNode(
         CustomWfElementType type,
         String taskTopic,
         String candidateGroups,
+        String formId,
+        String formKey,
         List<String> incomingFlowIds,
         List<String> outgoingFlowIds,
         Map<String, String> customHeaders

@@ -53,11 +53,15 @@ public class FormDefinitionService {
      * @param serviceType optional type <em>code</em> ({@code NEW}, {@code RENEWAL});
      *                    {@code null} means the form applies to every type of
      *                    the service, which is the Business Registration case
+     * @param formKey     optional stable key (V45) a BPMN user task names in
+     *                    {@code <ethio:formDefinition formKey="..."/>}; normalised
+     *                    to upper case here because matching is case-sensitive
      */
     @Transactional
     public FormDefinition create(UUID serviceId, String serviceType, String title,
-                                 List<FormFieldDefinition> fields,
-                                 Map<String, String> variableMapping) {
+                                 Map<String, Object> schema,
+                                 Map<String, String> variableMapping,
+                                 String formKey) {
         if (serviceId == null) {
             throw new CustomWorkflowException("serviceId is required; a form is anchored on its catalog"
                     + " service so no orphan form can exist");
@@ -67,6 +71,7 @@ public class FormDefinitionService {
                         + " POST /api/v1/catalog/services, then attach the form to it."));
 
         String type = normaliseType(serviceType);
+        String key = normaliseKey(formKey);
         int version = formRepository.list().stream()
                 .filter(f -> f.serviceId().equals(serviceId) && Objects.equals(f.serviceType(), type))
                 .mapToInt(FormDefinition::version)
@@ -74,12 +79,12 @@ public class FormDefinitionService {
                 .orElse(0) + 1;
 
         FormDefinition saved = formRepository.save(new FormDefinition(
-                null, serviceId, type, version, title, fields,
+                null, serviceId, type, key, version, title, schema,
                 variableMapping,
                 FormDefinitionStatus.DRAFT, null, null));
-        log.info("Created DRAFT form v{} for service {}{} ({} field(s))",
+        log.info("Created DRAFT form v{} for service {}{} ({})",
                 saved.version(), serviceId,
-                type == null ? "" : "/" + type, saved.fields().size());
+                type == null ? "" : "/" + type, schema != null ? schema.size() + " fields" : "empty");
         return saved;
     }
 
@@ -107,6 +112,7 @@ public class FormDefinitionService {
                 .ifPresent(incumbent -> {
                     formRepository.save(new FormDefinition(
                             incumbent.id(), incumbent.serviceId(), incumbent.serviceType(),
+                            incumbent.formKey(),
                             incumbent.version(), incumbent.title(), incumbent.fields(),
                             incumbent.variableMapping(),
                             FormDefinitionStatus.RETIRED, incumbent.createdAt(), now));
@@ -114,8 +120,22 @@ public class FormDefinitionService {
                             incumbent.id(), incumbent.serviceId(), form.version());
                 });
 
+        // uq_form_definition_key_published refuses a second PUBLISHED row for one
+        // key across *services*, and the retire above only covers this form's own
+        // (service_id, service_type). Catching it here keeps a cross-service key
+        // clash a 400 naming both owners instead of a database violation.
+        if (form.formKey() != null) {
+            formRepository.findPublishedForKey(form.formKey())
+                    .filter(other -> !Objects.equals(other.id(), form.id()))
+                    .ifPresent(other -> {
+                        throw new CustomWorkflowException("formKey '" + form.formKey() + "' is already"
+                                + " PUBLISHED by form " + other.id() + " for service " + other.serviceId()
+                                + "; one PUBLISHED row per key. Choose another key for this service.");
+                    });
+        }
+
         FormDefinition published = formRepository.save(new FormDefinition(
-                form.id(), form.serviceId(), form.serviceType(), form.version(), form.title(),
+                form.id(), form.serviceId(), form.serviceType(), form.formKey(), form.version(), form.title(),
                 form.fields(), form.variableMapping(), FormDefinitionStatus.PUBLISHED, form.createdAt(), now));
         log.info("Form {} of service {} published at v{}", id, form.serviceId(), form.version());
         return published;
@@ -141,6 +161,37 @@ public class FormDefinitionService {
     @Transactional(readOnly = true)
     public List<FormDefinition> list() {
         return formRepository.list();
+    }
+
+    /**
+     * The PUBLISHED form carrying a {@code formKey} (V45), the lookup a tasklist
+     * or intake page performs for {@code <ethio:formDefinition formKey="..."/>}.
+     * 404-shaped as a "not found" exception: an unresolved key is a stale or
+     * mis-authored reference, and the caller needs to know which key failed.
+     */
+    @Transactional(readOnly = true)
+    public FormDefinition getByKey(String formKey) {
+        return formRepository.findPublishedForKey(normaliseKey(formKey))
+                .orElseThrow(() -> new CustomWorkflowException(
+                        "No PUBLISHED form with formKey '" + formKey + "'. The key must match a published"
+                                + " row (GET /api/v1/forms/by-key/{key}); pre-V45 forms have no key."));
+    }
+
+    /**
+     * Case canonical and trimmed, matching {@code chk_form_definition_form_key_upper}:
+     * the comparison at read time is case-sensitive, so accepting a lower-case key
+     * here would only fail later as a never-resolving reference.
+     */
+    private static String normaliseKey(String formKey) {
+        if (formKey == null || formKey.isBlank()) {
+            return null;
+        }
+        String key = formKey.trim().toUpperCase(Locale.ROOT);
+        if (key.length() > 255) {
+            throw new CustomWorkflowException("formKey '" + key + "' exceeds 255 characters, the declared"
+                    + " width of form_definition.form_key");
+        }
+        return key;
     }
 
     /**

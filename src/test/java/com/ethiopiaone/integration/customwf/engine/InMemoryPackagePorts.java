@@ -1,10 +1,12 @@
 package com.ethiopiaone.integration.customwf.engine;
 
+import com.ethiopiaone.integration.application.port.out.PublicServiceRepository;
 import com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.CustomWfDmnRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.FormDefinitionRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.WfDmnInputBindingRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.WfPackageDmnRepository;
+import com.ethiopiaone.integration.customwf.application.port.out.WfPackageFormRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.WfPackageRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.WfTaskRoleOverrideRepository;
 import com.ethiopiaone.integration.customwf.domain.enums.FormDefinitionStatus;
@@ -13,7 +15,9 @@ import com.ethiopiaone.integration.customwf.domain.model.FormDefinition;
 import com.ethiopiaone.integration.customwf.domain.model.WfDmnInputBinding;
 import com.ethiopiaone.integration.customwf.domain.model.WfPackage;
 import com.ethiopiaone.integration.customwf.domain.model.WfPackageDmn;
+import com.ethiopiaone.integration.customwf.domain.model.WfPackageForm;
 import com.ethiopiaone.integration.customwf.domain.model.WfTaskRoleOverride;
+import com.ethiopiaone.integration.domain.model.PublicService;
 import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
 
 import java.time.LocalDateTime;
@@ -60,6 +64,14 @@ final class InMemoryPackagePorts {
 
     static PackageDmns packageDmns() {
         return new PackageDmns();
+    }
+
+    static PackageForms packageForms() {
+        return new PackageForms();
+    }
+
+    static CatalogServices catalogServices() {
+        return new CatalogServices();
     }
 
     static Bindings bindings() {
@@ -150,6 +162,95 @@ final class InMemoryPackagePorts {
         }
     }
 
+    static final class PackageForms implements WfPackageFormRepository {
+
+        private final List<WfPackageForm> rows = new ArrayList<>();
+
+        @Override
+        public List<WfPackageForm> findByPackage(Long packageId) {
+            return rows.stream()
+                    .filter(l -> l.packageId().equals(packageId))
+                    .sorted(Comparator.comparing(WfPackageForm::formId))
+                    .toList();
+        }
+
+        @Override
+        public List<WfPackageForm> saveAll(List<WfPackageForm> links) {
+            links.forEach(link -> {
+                rows.removeIf(existing -> existing.equals(link));
+                rows.add(link);
+            });
+            return List.copyOf(links);
+        }
+
+        @Override
+        public void deleteByPackage(Long packageId) {
+            rows.removeIf(link -> link.packageId().equals(packageId));
+        }
+    }
+
+    /**
+     * The catalog anchor A1 demands: only seeded ids resolve, so a form created
+     * against an unknown service fails with the same 400
+     * {@code FormDefinitionService} raises in production.
+     */
+    static final class CatalogServices implements PublicServiceRepository {
+
+        private final Map<UUID, PublicService> rows = new LinkedHashMap<>();
+
+        void seed(UUID id) {
+            rows.put(id, PublicService.builder().id(id).build());
+        }
+
+        @Override
+        public PublicService save(PublicService service) {
+            rows.put(service.getId(), service);
+            return service;
+        }
+
+        @Override
+        public Optional<PublicService> findById(UUID id) {
+            return Optional.ofNullable(rows.get(id));
+        }
+
+        @Override
+        public Optional<PublicService> findByBpmnProcessId(String bpmnProcessId) {
+            return rows.values().stream()
+                    .filter(s -> Objects.equals(s.getBpmnProcessId(), bpmnProcessId))
+                    .findFirst();
+        }
+
+        @Override
+        public List<PublicService> findByCategoryId(UUID categoryId) {
+            return rows.values().stream()
+                    .filter(s -> Objects.equals(s.getCategoryId(), categoryId))
+                    .toList();
+        }
+
+        @Override
+        public List<PublicService> findByCategoryIdAndStatus(UUID categoryId, String status) {
+            return rows.values().stream()
+                    .filter(s -> Objects.equals(s.getCategoryId(), categoryId)
+                            && Objects.equals(s.getStatus(), status))
+                    .toList();
+        }
+
+        @Override
+        public List<PublicService> findAll() {
+            return List.copyOf(rows.values());
+        }
+
+        @Override
+        public boolean existsByCode(String code) {
+            return rows.values().stream().anyMatch(s -> Objects.equals(s.getCode(), code));
+        }
+
+        @Override
+        public void deleteById(UUID id) {
+            rows.remove(id);
+        }
+    }
+
     static final class Bindings implements WfDmnInputBindingRepository {
 
         private final AtomicLong seq = new AtomicLong();
@@ -205,11 +306,23 @@ final class InMemoryPackagePorts {
         public FormDefinition save(FormDefinition form) {
             long id = form.id() == null ? seq.incrementAndGet() : form.id();
             FormDefinition stored = new FormDefinition(id, form.serviceId(), form.serviceType(),
+                    form.formKey(),
                     form.version(), form.title(), form.fields(), form.variableMapping(), form.status(),
                     form.createdAt() == null ? LocalDateTime.now() : form.createdAt(),
                     form.updatedAt() == null ? LocalDateTime.now() : form.updatedAt());
             rows.put(id, stored);
             return stored;
+        }
+
+        @Override
+        public Optional<FormDefinition> findPublishedForKey(String formKey) {
+            if (formKey == null || formKey.isBlank()) {
+                return Optional.empty();
+            }
+            return rows.values().stream()
+                    .filter(f -> formKey.equals(f.formKey())
+                            && f.status() == FormDefinitionStatus.PUBLISHED)
+                    .findFirst();
         }
 
         @Override
@@ -268,6 +381,14 @@ final class InMemoryPackagePorts {
                     .max(Comparator.comparing(CustomWfDmn::deployedAt,
                             Comparator.nullsLast(Comparator.naturalOrder())));
         }
+
+        @Override
+        public Optional<CustomWfDmn> findByDmnKeyAndActiveTrue(String dmnKey) {
+            return rows.values().stream()
+                    .filter(d -> d.active() && Objects.equals(d.dmnKey(), dmnKey))
+                    .max(Comparator.comparing(CustomWfDmn::deployedAt,
+                            Comparator.nullsLast(Comparator.naturalOrder())));
+        }
     }
 
     static final class ServiceBindings implements ServiceWorkflowBindingRepository {
@@ -280,8 +401,18 @@ final class InMemoryPackagePorts {
 
         @Override
         public ServiceWorkflowBinding save(ServiceWorkflowBinding binding) {
-            rows.add(binding);
-            return binding;
+            // Faithful to the JPA adapter: a null id is a new row (the
+            // persistence mapper assigns a UUID) and a non-null id merges in
+            // place. Appending unconditionally would leave two rows for one
+            // service after a package re-bind, which the real table's
+            // uq_swb_service_type would refuse — and would make findByServiceId
+            // return the stale row.
+            ServiceWorkflowBinding stored = binding.getId() != null
+                    ? binding
+                    : binding.toBuilder().id(UUID.randomUUID()).build();
+            rows.removeIf(row -> Objects.equals(row.getId(), stored.getId()));
+            rows.add(stored);
+            return stored;
         }
 
         @Override

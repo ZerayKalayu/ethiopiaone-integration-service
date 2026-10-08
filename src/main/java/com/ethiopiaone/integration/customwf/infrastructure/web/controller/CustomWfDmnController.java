@@ -50,6 +50,34 @@ public class CustomWfDmnController {
     }
 
     /**
+     * Creates a new DMN definition (DRAFT). The request body must contain:
+     * - dmnXml: the raw DMN XML document
+     * - dmnKey: optional graph definitions id (inferred from XML when omitted)
+     * - name: optional display name (defaults to the graph name from the XML)
+     *
+     * <p>This used to be mapped at {@code /dmn} under this {@code /dmn} base
+     * path, i.e. {@code POST /dmn/dmn}, and was a byte-for-byte duplicate of
+     * {@link #deploy(Map)}. Only one create endpoint is kept.
+     */
+    @PostMapping("/create")
+    public ResponseEntity<CustomWfDmn> createDmn(@RequestBody Map<String, Object> body) {
+        String xml = asString(body.get("dmnXml"));
+        if (xml == null || xml.isBlank()) {
+            return ResponseEntity.badRequest().body(null);
+        }
+        String dmnKey = asString(body.get("dmnKey"));
+        String name = asString(body.get("name"));
+        CustomWfDmn dmn = dmnService.deploy(dmnKey, name, xml);
+        return ResponseEntity.status(HttpStatus.CREATED).body(dmn);
+    }
+
+    @PostMapping("/{id}/publish")
+    public ResponseEntity<CustomWfDmn> publishDmn(@PathVariable Long id) {
+        CustomWfDmn dmn = dmnService.publish(id);
+        return ResponseEntity.ok(dmn);
+    }
+
+    /**
      * Every decision id a BPMN {@code <businessRuleTask>} can call right now.
      * The modeler uses this to validate a {@code calledDecision decisionId}
      * before deploying, so a typo surfaces at authoring time rather than as an

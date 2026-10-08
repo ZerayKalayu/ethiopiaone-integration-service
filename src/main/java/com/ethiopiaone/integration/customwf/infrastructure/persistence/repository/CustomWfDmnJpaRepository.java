@@ -26,4 +26,7 @@ public interface CustomWfDmnJpaRepository extends JpaRepository<CustomWfDmnJpaEn
              LIMIT 1
             """, nativeQuery = true)
     Optional<CustomWfDmnJpaEntity> findLatestActiveByDecisionId(@Param("decisionId") String decisionId);
+
+    /** Find the active (non-retired) DMN graph for a given dmnKey. */
+    Optional<CustomWfDmnJpaEntity> findByDmnKeyAndActiveTrue(String dmnKey);
 }

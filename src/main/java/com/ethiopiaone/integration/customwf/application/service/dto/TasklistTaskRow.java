@@ -16,6 +16,8 @@ public record TasklistTaskRow(
         String assignee,
         String state,
         String candidateGroups,
+        String formId,
+        String formKey,
         int priority,
         String createdAt
 ) {

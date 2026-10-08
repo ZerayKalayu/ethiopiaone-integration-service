@@ -276,6 +276,7 @@ public class WorkflowTaskService {
         advanceDomainIfAllowed(
                 task.getBusinessKey(),
                 task.getElementId(),
+                task.getCandidateGroups(),
                 actor,
                 null,
                 enriched
@@ -322,7 +323,13 @@ public class WorkflowTaskService {
 
         Map<String, Object> enriched = ensureGatewayVariables(elementId, variables);
         WorkflowTask completed = completeTaskInternal(task, enriched);
-        advanceDomainIfAllowed(applicationNumber, task.getElementId(), changedBy, comment, enriched);
+        advanceDomainIfAllowed(
+                applicationNumber,
+                task.getElementId(),
+                task.getCandidateGroups(),
+                changedBy,
+                comment,
+                enriched);
         return completed;
     }
 
@@ -698,14 +705,31 @@ public class WorkflowTaskService {
     private void advanceDomainIfAllowed(
             String applicationNumber,
             String elementId,
+            List<String> candidateGroups,
             String changedBy,
             String comment,
             Map<String, Object> variables
     ) {
         Optional<WorkflowAction> action = workflowProperties.resolveAction(elementId, variables);
         if (action.isEmpty()) {
-            log.debug("No WorkflowAction mapped for element '{}'; application status unchanged",
-                    elementId);
+            // Processes authored in the Atlas Workflow Modeler generate their
+            // own element ids (e.g. UserTask_1) that are not in the
+            // task-element-ids config, so fall back to inferring the action
+            // from the task's candidate groups before giving up.
+            String csv = candidateGroups != null && !candidateGroups.isEmpty()
+                    ? String.join(",", candidateGroups)
+                    : null;
+            action = workflowProperties.resolveActionByRole(csv, variables);
+            if (action.isPresent()) {
+                log.info("Element '{}' is not in task-element-ids; inferred action {} "
+                                + "from candidate groups '{}'",
+                        elementId, action.get(), csv);
+            }
+        }
+        if (action.isEmpty()) {
+            log.debug("No WorkflowAction mapped for element '{}' (candidate groups {}); "
+                            + "application status unchanged",
+                    elementId, candidateGroups);
             return;
         }
 

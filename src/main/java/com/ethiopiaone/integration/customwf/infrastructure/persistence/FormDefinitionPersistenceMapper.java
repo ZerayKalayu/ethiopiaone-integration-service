@@ -8,8 +8,8 @@ import org.mapstruct.Mapping;
 @Mapper(componentModel = "spring")
 public interface FormDefinitionPersistenceMapper {
 
-    /** {@code fields} is NOT NULL in the DB, so an absent list becomes empty. */
-    @Mapping(target = "fields", defaultExpression = "java(java.util.List.of())")
+    /** {@code fields} is NOT NULL in the DB, so an absent map becomes empty. */
+    @Mapping(target = "fields", defaultExpression = "java(java.util.Map.of())")
     @Mapping(target = "variableMapping", defaultExpression = "java(java.util.Map.of())")
     @Mapping(target = "createdAt", defaultExpression = "java(java.time.LocalDateTime.now())")
     @Mapping(target = "updatedAt", defaultExpression = "java(java.time.LocalDateTime.now())")

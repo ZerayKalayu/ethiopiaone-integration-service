@@ -79,7 +79,27 @@ public class FormSchemaService {
         return resolveFor(null, serviceId, serviceCategory, null);
     }
 
+    /**
+     * The raw published form behind the package-scoped path (P4) — the same
+     * binding&rarr;PUBLISHED package&rarr;{@code form_definition} gates as
+     * {@link #resolveFor}, but returning the stored document untouched instead
+     * of the lossy TEXT-only flattening {@link #toFormSchema} performs.
+     *
+     * <p>Citizens see enum/number/date/required only because the /apply page
+     * renders this raw schema with form-js; the flattened view stays as the
+     * fallback for YAML-configured services and for callers that want plain
+     * fields. Empty whenever the DB path does not resolve (no binding, legacy
+     * NULL package_id, package not PUBLISHED, no published form).</p>
+     */
+    public Optional<FormDefinition> resolvePublishedForm(UUID serviceId, String serviceType) {
+        return resolvePublishedFormFromDb(serviceId, serviceType);
+    }
+
     private Optional<FormSchema> resolveFromDb(UUID serviceId, String serviceType) {
+        return resolvePublishedFormFromDb(serviceId, serviceType).map(this::toFormSchema);
+    }
+
+    private Optional<FormDefinition> resolvePublishedFormFromDb(UUID serviceId, String serviceType) {
         if (serviceId == null) {
             return Optional.empty();
         }
@@ -102,19 +122,34 @@ public class FormSchemaService {
         }
 
         String typeCode = serviceType != null ? serviceType.trim().toUpperCase() : null;
-        Optional<FormDefinition> formDefOpt = formDefinitionRepository.findPublishedForService(serviceId, typeCode);
-        if (formDefOpt.isEmpty()) {
-            return Optional.empty();
-        }
-
-        FormDefinition formDef = formDefOpt.get();
-        return Optional.of(toFormSchema(formDef));
+        return formDefinitionRepository.findPublishedForService(serviceId, typeCode);
     }
 
     private FormSchema toFormSchema(FormDefinition formDef) {
         FormSchema schema = new FormSchema();
         schema.setTitle(formDef.title());
-        schema.setFields(formDef.fields());
+        // FormDefinition now stores full forms-js JSON Schema as Map<String, Object>;
+        // convert to List<FormFieldDefinition> for backward compatibility with FormSchema DTO
+        if (formDef.fields() != null && formDef.fields().containsKey("properties")) {
+            Map<String, Object> props = (Map<String, Object>) formDef.fields().get("properties");
+            List<FormFieldDefinition> fieldList = props.entrySet().stream()
+                    .map(entry -> {
+                        FormFieldDefinition fd = new FormFieldDefinition();
+                        fd.setKey(entry.getKey());
+                        fd.setLabel(entry.getKey()); // use key as label if no explicit label
+                        // Default type to TEXT for forms-js schema fields without explicit type
+                        try {
+                            fd.setType(FormFieldType.valueOf("TEXT"));
+                        } catch (IllegalArgumentException e) {
+                            fd.setType(FormFieldType.TEXT);
+                        }
+                        return fd;
+                    })
+                    .toList();
+            schema.setFields(fieldList);
+        } else {
+            schema.setFields(List.of());
+        }
         schema.setVariableMapping(formDef.variableMapping());
         return schema;
     }

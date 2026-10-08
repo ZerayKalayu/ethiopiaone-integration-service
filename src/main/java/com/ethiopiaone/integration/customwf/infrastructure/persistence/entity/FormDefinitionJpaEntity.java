@@ -1,7 +1,6 @@
 package com.ethiopiaone.integration.customwf.infrastructure.persistence.entity;
 
 import com.ethiopiaone.integration.customwf.domain.enums.FormDefinitionStatus;
-import com.ethiopiaone.integration.domain.model.form.FormFieldDefinition;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -53,6 +52,10 @@ public class FormDefinitionJpaEntity {
     @Column(name = "service_type", length = 50)
     private String serviceType;
 
+    /** V45: the key {@code <ethio:formDefinition formKey>} names; NULL on pre-V45 rows. */
+    @Column(name = "form_key", length = 255)
+    private String formKey;
+
     @Column(name = "version", nullable = false)
     private Integer version;
 
@@ -61,7 +64,7 @@ public class FormDefinitionJpaEntity {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "fields", nullable = false, columnDefinition = "jsonb")
-    private List<FormFieldDefinition> fields;
+    private Map<String, Object> fields;
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "variable_mapping", columnDefinition = "jsonb")

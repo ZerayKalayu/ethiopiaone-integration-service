@@ -6,9 +6,12 @@ import com.ethiopiaone.integration.customwf.application.port.out.CustomWfDmnRepo
 import com.ethiopiaone.integration.customwf.application.port.out.FormDefinitionRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.WfDmnInputBindingRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.WfPackageDmnRepository;
+import com.ethiopiaone.integration.customwf.application.port.out.WfPackageFormRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.WfPackageRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.WfTaskRoleOverrideRepository;
+import com.ethiopiaone.integration.customwf.application.service.dto.PackageFormDraft;
 import com.ethiopiaone.integration.customwf.application.service.dto.PackageValidationInputs;
+import com.ethiopiaone.integration.customwf.domain.enums.FormDefinitionStatus;
 import com.ethiopiaone.integration.customwf.domain.enums.WfPackageStatus;
 import com.ethiopiaone.integration.customwf.domain.exception.CustomWorkflowException;
 import com.ethiopiaone.integration.customwf.domain.exception.PackageValidationFailedException;
@@ -19,6 +22,7 @@ import com.ethiopiaone.integration.customwf.domain.model.ValidationReport;
 import com.ethiopiaone.integration.customwf.domain.model.WfDmnInputBinding;
 import com.ethiopiaone.integration.customwf.domain.model.WfPackage;
 import com.ethiopiaone.integration.customwf.domain.model.WfPackageDmn;
+import com.ethiopiaone.integration.customwf.domain.model.WfPackageForm;
 import com.ethiopiaone.integration.customwf.infrastructure.engine.parser.PackageDescriptorParser;
 import com.ethiopiaone.integration.customwf.infrastructure.engine.parser.PackageDescriptorParser.PackageDescriptor;
 import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
@@ -34,6 +38,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -62,6 +67,7 @@ public class WfPackageService {
 
     private final WfPackageRepository packageRepository;
     private final WfPackageDmnRepository packageDmnRepository;
+    private final WfPackageFormRepository packageFormRepository;
     private final WfDmnInputBindingRepository bindingRepository;
     private final WfTaskRoleOverrideRepository roleOverrideRepository;
     private final FormDefinitionRepository formRepository;
@@ -70,6 +76,7 @@ public class WfPackageService {
     private final ServiceWorkflowBindingRepository serviceBindingRepository;
     private final CustomWorkflowEngineService engine;
     private final CustomWfDmnService dmnService;
+    private final FormDefinitionService formDefinitionService;
     private final PackageDescriptorParser descriptorParser;
     private final PackageValidator validator;
 
@@ -83,6 +90,26 @@ public class WfPackageService {
      */
     @Transactional
     public WfPackage createDraft(String packageKey, String name, String bpmnXml, List<String> dmnXmls) {
+        return createDraft(packageKey, name, bpmnXml, dmnXmls, List.of());
+    }
+
+    /**
+     * Creates a DRAFT package from a BPMN plus its DMN and form documents — the
+     * Process Model upload (V45, section 45).
+     *
+     * <p>Each form goes through {@link FormDefinitionService#create} rather than
+     * writing {@code form_definition} rows directly: the service anchor check
+     * (A1), the type normalisation, the per-(service, type) version numbering and
+     * the formKey normalisation are all its rules, and a package form is not an
+     * exception to any of them. The forms are created <em>before</em> the BPMN
+     * and DMN deploy so an unknown service id rejects the upload before anything
+     * else is written. Membership is written after the package row
+     * because {@code wf_package_form.package_id} has the same FK ordering the DMN
+     * join has.</p>
+     */
+    @Transactional
+    public WfPackage createDraft(String packageKey, String name, String bpmnXml, List<String> dmnXmls,
+                                 List<PackageFormDraft> forms) {
         if (packageKey == null || packageKey.isBlank()) {
             throw new CustomWorkflowException("packageKey is required");
         }
@@ -90,6 +117,19 @@ public class WfPackageService {
             throw new CustomWorkflowException("bpmnXml (BPMN XML string) is required");
         }
         String key = packageKey.trim();
+
+        // The forms go first: A1's service check, the type/key normalisation and
+        // the version numbering are all form_definition rules, and rejecting an
+        // unknown service here keeps a bad upload from deploying a definition or
+        // writing a package row at all — the @Transactional rollback covers the
+        // production path, but a request this shape is wrong well before any
+        // write is worth doing.
+        List<FormDefinition> attachedForms = new ArrayList<>();
+        for (PackageFormDraft draft : nonNull(forms)) {
+            attachedForms.add(formDefinitionService.create(
+                    draft.serviceId(), draft.serviceType(), draft.title(),
+                    draft.schema(), draft.variableMapping(), draft.formKey()));
+        }
 
         CustomWfDefinition definition = engine.deploy(key, name, bpmnXml);
 
@@ -117,6 +157,17 @@ public class WfPackageService {
             log.info("Package '{}' v{} created as DRAFT with no DMN (definition {})",
                     key, saved.version(), definition.id());
         }
+
+        if (!attachedForms.isEmpty()) {
+            packageFormRepository.saveAll(attachedForms.stream()
+                    .map(form -> new WfPackageForm(saved.id(), form.id()))
+                    .toList());
+            log.info("Package '{}' v{} attached {} form(s): {}",
+                    key, saved.version(), attachedForms.size(),
+                    attachedForms.stream()
+                            .map(f -> "form " + f.id() + (f.formKey() == null ? "" : " (" + f.formKey() + ")"))
+                            .collect(Collectors.joining(", ")));
+        }
         return saved;
     }
 
@@ -138,6 +189,26 @@ public class WfPackageService {
     @Transactional(readOnly = true)
     public ValidationReport validate(Long id) {
         return validator.validate(descriptor(id), validationInputs(id));
+    }
+
+    /**
+     * The definition key this package deploys under (P3) — what
+     * {@code service_workflow_binding.bpmn_process_id} must carry so the
+     * package is routable: custom-engine resolution is
+     * {@code findLatestActive(bpmnProcessId)} against this key, not the raw
+     * {@code <process id>} attribute of the BPMN.
+     *
+     * <p>Reuses {@link #get}'s not-found rule and the descriptor's dangling
+     * definition rule, so a package nobody can publish also cannot be
+     * bound.</p>
+     */
+    @Transactional(readOnly = true)
+    public String definitionKey(Long id) {
+        WfPackage pkg = get(id);
+        return definitionRepository.findById(pkg.definitionId())
+                .orElseThrow(() -> new CustomWorkflowException("Package " + id + " points at definition "
+                        + pkg.definitionId() + ", which no longer exists"))
+                .definitionKey();
     }
 
     /**
@@ -167,7 +238,21 @@ public class WfPackageService {
             throw new PackageValidationFailedException(id, report);
         }
 
+        requirePublishableReferences(id);
+
         LocalDateTime now = LocalDateTime.now();
+
+        // V45: the package's forms go live in the same transaction as the
+        // package, so a PUBLISHED package never points at DRAFT forms. Each
+        // promotion retires the incumbent of its (service_id, service_type)
+        // through FormDefinitionService.publish, which is the only code that
+        // knows that rule.
+        for (WfPackageForm link : packageFormRepository.findByPackage(id)) {
+            FormDefinition publishedForm = formDefinitionService.publish(link.formId());
+            log.info("Package {} promoted form {} ('{}') to PUBLISHED v{}",
+                    id, publishedForm.id(), publishedForm.formKey(), publishedForm.version());
+        }
+
         packageRepository.findPublishedByKey(pkg.packageKey())
                 .filter(incumbent -> !Objects.equals(incumbent.id(), pkg.id()))
                 .ifPresent(incumbent -> {
@@ -295,13 +380,51 @@ public class WfPackageService {
         return decisionId + "#" + inputName;
     }
 
-    /** Gathers the four things the descriptor cannot know, for the validator. */
+    /** Gathers the things the descriptor cannot know, for the validator. */
     private PackageValidationInputs validationInputs(Long packageId) {
         return new PackageValidationInputs(
                 attachedDecisionIds(packageId),
                 bindingRepository.findByPackage(packageId),
                 roleOverrideRepository.findByPackage(packageId),
-                targetForms(packageId));
+                targetForms(packageId),
+                resolvableFormKeys(packageId));
+    }
+
+    /**
+     * Every {@code formKey} that will resolve once this package publishes —
+     * exactly what {@code GET /api/v1/forms/by-key/{key}} is asked at runtime.
+     *
+     * <p>Three sources, all of which the runtime lookup can satisfy: the keys on
+     * forms this package attaches (they become PUBLISHED in the publish
+     * transaction), the keys on the service-routed forms, and every key already
+     * PUBLISHED anywhere. A key in none of the three is a typo or a form the
+     * author forgot to ship with the package.</p>
+     */
+    private Set<String> resolvableFormKeys(Long packageId) {
+        Set<String> keys = new LinkedHashSet<>();
+        for (WfPackageForm link : packageFormRepository.findByPackage(packageId)) {
+            formById(link.formId()).map(FormDefinition::formKey)
+                    .filter(k -> k != null && !k.isBlank())
+                    .ifPresent(keys::add);
+        }
+        for (FormDefinition form : targetForms(packageId)) {
+            if (form.formKey() != null && !form.formKey().isBlank()) {
+                keys.add(form.formKey());
+            }
+        }
+        for (FormDefinition form : formRepository.list()) {
+            if (form.status() == FormDefinitionStatus.PUBLISHED
+                    && form.formKey() != null && !form.formKey().isBlank()) {
+                keys.add(form.formKey());
+            }
+        }
+        return keys;
+    }
+
+    private Optional<FormDefinition> formById(Long formId) {
+        return formRepository.list().stream()
+                .filter(f -> Objects.equals(f.id(), formId))
+                .findFirst();
     }
 
     private Set<String> attachedDecisionIds(Long packageId) {
@@ -336,17 +459,111 @@ public class WfPackageService {
      * the process that reads it.</p>
      */
     private List<FormDefinition> targetForms(Long packageId) {
-        Set<UUID> serviceIds = serviceBindingRepository.findAll().stream()
-                .filter(binding -> packageId.equals(binding.getPackageId()))
-                .map(ServiceWorkflowBinding::getServiceId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<UUID> serviceIds = boundServiceIds(packageId);
         if (serviceIds.isEmpty()) {
             return List.of();
         }
         return formRepository.list().stream()
                 .filter(form -> serviceIds.contains(form.serviceId()))
                 .toList();
+    }
+
+    /** The services routed to this package, deduplicated. */
+    private Set<UUID> boundServiceIds(Long packageId) {
+        return serviceBindingRepository.findAll().stream()
+                .filter(binding -> packageId.equals(binding.getPackageId()))
+                .map(ServiceWorkflowBinding::getServiceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    /**
+     * Publish-time gate: every artifact the package pins must itself be live.
+     *
+     * <p>{@link PackageValidator} deliberately tolerates drafts, because a
+     * package is normally authored while the form and decisions it references are
+     * still being written. That tolerance is correct for a <em>draft</em> package
+     * and wrong for a published one: a running instance pins its DMN set and a
+     * citizen fills a form version, so publishing against a draft would freeze a
+     * reference that is allowed to change underneath it. So the two checks live
+     * in different places on purpose - shape here, lifecycle at publication.</p>
+     *
+     * <p>All problems are reported at once rather than one per attempt, so
+     * fixing a package does not take one round trip per missing publication.</p>
+     */
+    private void requirePublishableReferences(Long packageId) {
+        List<String> problems = new ArrayList<>();
+
+        for (WfPackageDmn link : packageDmnRepository.findByPackage(packageId)) {
+            CustomWfDmn dmn = dmnRepository.findById(link.dmnId()).orElse(null);
+            if (dmn == null) {
+                problems.add("DMN " + link.dmnId() + " is attached to the package but no longer exists");
+            } else if (!dmn.active()) {
+                problems.add("DMN '" + dmn.dmnKey() + "' v" + dmn.version()
+                        + " is not published; publish it before publishing the package");
+            }
+        }
+
+        List<FormDefinition> forms = formRepository.list();
+        for (UUID serviceId : boundServiceIds(packageId)) {
+            boolean hasPublished = forms.stream()
+                    .anyMatch(form -> serviceId.equals(form.serviceId())
+                            && form.status() == FormDefinitionStatus.PUBLISHED);
+            if (!hasPublished) {
+                problems.add("service " + serviceId + " has no PUBLISHED form; "
+                        + "publish one before publishing the package");
+            }
+        }
+
+        // The package's own forms (V45): publish promotes each attached row
+        // DRAFT -> PUBLISHED, so every one of them must still be promotable, and
+        // no key may already be owned by a published form of another lineage
+        // (uq_form_definition_key_published). Both are judged here, before the
+        // first write, so a clash is one aggregated 400 rather than a constraint
+        // violation half-way through the promotion.
+        List<WfPackageForm> attachedForms = packageFormRepository.findByPackage(packageId);
+        Map<String, FormDefinition> attachedByKey = new LinkedHashMap<>();
+        for (WfPackageForm link : attachedForms) {
+            FormDefinition form = formById(link.formId()).orElse(null);
+            if (form == null) {
+                problems.add("form " + link.formId() + " is attached to the package but no longer exists");
+                continue;
+            }
+            if (form.status() == FormDefinitionStatus.RETIRED) {
+                problems.add("form " + form.id() + (form.formKey() == null ? "" : " ('" + form.formKey() + "')")
+                        + " is RETIRED; a retired form cannot be re-published — attach a DRAFT or"
+                        + " PUBLISHED version instead");
+                continue;
+            }
+            String key = form.formKey();
+            if (key == null || key.isBlank()) {
+                continue;
+            }
+            FormDefinition sameLineage = attachedByKey.get(key);
+            if (sameLineage != null
+                    && !(Objects.equals(sameLineage.serviceId(), form.serviceId())
+                         && Objects.equals(sameLineage.serviceType(), form.serviceType()))) {
+                problems.add("formKey '" + key + "' is attached twice for different service lineages (form "
+                        + sameLineage.id() + " of service " + sameLineage.serviceId() + " and form " + form.id()
+                        + " of service " + form.serviceId() + "); one PUBLISHED row per key is all"
+                        + " uq_form_definition_key_published allows");
+            } else if (sameLineage == null) {
+                attachedByKey.put(key, form);
+            }
+            formRepository.findPublishedForKey(key)
+                    .filter(other -> !Objects.equals(other.id(), form.id()))
+                    .filter(other -> !(Objects.equals(other.serviceId(), form.serviceId())
+                            && Objects.equals(other.serviceType(), form.serviceType())))
+                    .ifPresent(other -> problems.add("formKey '" + key + "' is already PUBLISHED by form "
+                            + other.id() + " of service " + other.serviceId()
+                            + "; choose another key for this package's form " + form.id()));
+        }
+
+        if (!problems.isEmpty()) {
+            throw new CustomWorkflowException("Package " + packageId
+                    + " cannot be published because referenced artifacts are not live: "
+                    + String.join("; ", problems));
+        }
     }
 
     private int nextVersion(String packageKey) {
@@ -377,5 +594,9 @@ public class WfPackageService {
                 .map(String::trim)
                 .distinct()
                 .toList();
+    }
+
+    private static List<PackageFormDraft> nonNull(List<PackageFormDraft> forms) {
+        return forms == null ? List.of() : forms;
     }
 }

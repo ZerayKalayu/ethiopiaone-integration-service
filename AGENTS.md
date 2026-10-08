@@ -1779,7 +1779,9 @@ any custom-engine bean is created.
    (build output is at the repo root) and `git add -f` the port packages. This
    also means **`git diff` under-reports this step's change** — the
    `CustomWfDraftRepository` port edit is invisible in the diff below.
-2. **`.gitignore:82` ignores `AGENTS.md`**, so this file is untracked too.
+2. **`.gitignore:82` ignores `AGENTS.md`**, so this file was untracked at the
+   time. It has since been force-added and committed (`da23f20`), so it is
+   tracked now and the ignore entry no longer has any effect on it.
 3. **`.gitignore:120` and `.gitignore:122` are UTF-16LE bytes inside a UTF-8
    file.** Every ASCII character is interleaved with a NUL (`0`), so line 120
    decodes as `\0o\0p\0e\0n\0c\0o\0d\0e\0.\0j\0s\0o\0n\0` and line 122 as
@@ -2603,8 +2605,12 @@ the chain means cleaning those 37 rows first — a data decision, and a separate
 change. If a future requirement genuinely needs these nullable, fix the entity
 in the same commit as the migration, never the migration alone.
 
-**Before applying V43 to 5433:** take a `pg_dump -Fc` first, and rehearse on a
-restore. The live dev database has **not** had V43 applied.
+**V43 has since been applied to 5433** — 2026-09-30 11:22:28, `installed_rank` 43,
+`success = true`, checksum 525640197 (independently recomputed from the file and
+matching). It was a **no-op on dev**, exactly as the rehearsal above predicted: the
+guarded block skipped all four `api_keys` columns because they were already
+`varchar`, and `CREATE INDEX IF NOT EXISTS` skipped
+`idx_citizen_app_application_id` because it already existed. Dev is now at **43/43**.
 
 ### Known leftovers (not in scope of the chain repair)
 
@@ -2619,17 +2625,41 @@ restore. The live dev database has **not** had V43 applied.
   from both V10 and V17.
 - V41's `ALTER TABLE … ADD COLUMN` is unguarded, so it fails against a database
   where the column already exists.
+- `api_keys.status` and `api_keys.environment` still carry enum-cast defaults
+  (`'ACTIVE'::api_key_status`, `'TEST'::api_key_environment`) even though both
+  columns are `varchar`. V43 intends to reset these to plain literals, but its
+  guard skips any column that is *already* `varchar`, so on dev — where all four
+  are — the defaults were never cleaned. The `api_key_status` and
+  `api_key_environment` types now back **zero** columns and survive only because
+  those two defaults reference them; dropping either type would break them.
+  Harmless today, and `pg_depend` records no real dependency edge, but the
+  guard skips exactly the case it was meant to fix.
 
 ### Verified backup
 
-A restorable `pg_dump -Fc` of 5433 as it stood after the V21/V37 checksum
-repair and with V42 applied:
-`E:\tmp\backups\service_integration_db_5433_pre-audit_20260930-103730.dump`
-(257,621 bytes, SHA256
-`965732DC67BD9E912758C872630F4C03299F9077C15DFB1C556230BA6CC96730`).
-It has been test-restored and confirmed at 42/42 with matching checksums and
-row counts. `E:\tmp\service_integration_db_dump.sql` is an **older, pre-V40**
-dump — not a backup of the current dev state, and not a rollback target.
+The current-state backup is a `pg_dump -Fc` of 5433 at **43/43**:
+`E:\tmp\backups\service_integration_db_5433_post-V43_20260930-115327.dump`
+(257,702 bytes, SHA256
+`EED13F45143380E1CAE4CDE4D50533040F1358043416A50DADEDF5E54DB98C72`).
+Verified with `pg_restore -l`: 339 TOC entries, custom format dump version 1.15-0
+from PostgreSQL 16.14, and the archive's `flyway_schema_history` COPY block carries
+exactly **43 rows** with `installed_rank` maxing at 43 (V42 and V43 both present).
+It has **not** been test-restored — that needs a scratch database — so it is
+format-verified and row-counted, not restore-proven.
+
+Two older dumps are superseded and are **not** rollback targets for current state:
+
+- `service_integration_db_5433_pre-audit_20260930-103730.dump` (257,621 bytes,
+  SHA256 `965732DC…CC96730`) — 42/42, taken before V43.
+- `service_integration_db_5433_pre-V42_20260930-111139.dump` (257,621 bytes,
+  SHA256 `AF20A96B…C817CB`) — **the filename is wrong.** Taken 11:11, which is after
+  V42 landed at 09:42 and before V43 at 11:22, so it is a pre-**V43** dump.
+  `E:\tmp\backups\LAST_DUMP_PATH.txt` points at this misnamed file.
+
+Neither older dump was taken **before** the V21/V37 checksum repair; both postdate
+it. There is no pre-repair backup of the current dev state.
+`E:\tmp\service_integration_db_dump.sql` is an **older, pre-V40** dump — not a
+backup of the current dev state, and not a rollback target.
 
 
 **Still failing, and it is not the database.**
@@ -2643,9 +2673,16 @@ legacy Camunda/Zeebe path — belongs with the isolated test datasource work, no
 the migration chain. The full default suite also still points `DB_PORT` at the
 stale native PostgreSQL on `5432`; the real dev DB is the container on `5433`.
 
-**Not committed** — everything above is working-tree state, nothing is pushed:
-`AGENTS.md` modified; `V21`, `V37` modified (checksum-bearing); `V42`, `V43`
-untracked. `V42` and `V43` are **not applied to 5433** — dev sits at 42
-migrations. `V42` must reach dev before `V43` is applied, since V43 is a
-forward step that assumes the V42 objects exist.
+**Committed** — the chain work is in the tree and the working tree is clean:
+
+- `d6f2841` V21/V37: make the chain replayable from an empty database
+- `757d061` V42: close schema gaps left by hand-patched databases
+- `1a5a8cd` V43: align api_keys columns and add missing application_id index
+- `da23f20` AGENTS.md: record the chain repair, V42/V43, and the verification method
+
+`V21`, `V37`, `V42` and `V43` are all tracked and committed; nothing is untracked
+and nothing is unpushed. Dev is at **43/43**. Checksums were recomputed
+independently of Flyway — its line-based CRC32 with line terminators excluded, which
+a plain byte-wise CRC32 gets wrong — and match the recorded history for V21, V37,
+V41, V42 and V43, so `validate` passes.
 

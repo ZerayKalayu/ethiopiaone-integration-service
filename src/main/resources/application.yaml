@@ -43,8 +43,11 @@ spring:
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}
-    username: ${RABBITMQ_USERNAME:guest}
-    password: ${RABBITMQ_PASSWORD:guest}
+    # Must match the compose credentials: the broker has no `guest` user, and
+    # RabbitMQ refuses `guest` for non-loopback peers anyway (the published
+    # port reaches it as a remote connection).
+    username: ${RABBITMQ_USERNAME:rabbit_user}
+    password: ${RABBITMQ_PASSWORD:rabbit_pass}
     virtual-host: /
     listener:
       simple:
@@ -147,6 +150,25 @@ springdoc:
 integration:
   simulation:
     default-mode: AUTO_APPROVE
+
+# ── Camunda / Zeebe client ────────────────────────────────────────────────────
+# These must have defaults here, not only in application-docker.yml: the ZeebeClient
+# bean is built unconditionally, so a plain `mvn test` or local run (no docker
+# profile active) fails to start with an unresolvable placeholder otherwise.
+# The client connects lazily, so the gateway only needs to be reachable when a
+# command is actually sent.
+camunda:
+  client:
+    mode: self-managed
+    auth:
+      method: basic
+      username: ${CAMUNDA_CLIENT_AUTH_USERNAME:demo}
+      password: ${CAMUNDA_CLIENT_AUTH_PASSWORD:demo}
+    zeebe:
+      # Host-run defaults: Camunda's REST port is published on 8082, gRPC on 26500.
+      grpc-address: http://${CAMUNDA_GRPC_HOST:localhost}:${CAMUNDA_GRPC_PORT:26500}
+      rest-address: http://${CAMUNDA_REST_HOST:localhost}:${CAMUNDA_REST_PORT:8082}
+      prefer-rest-over-grpc: false
 
 # ── JWT (local password authentication) ───────────────────────────────────────
 app:

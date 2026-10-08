@@ -19,4 +19,7 @@ public interface FormDefinitionJpaRepository extends JpaRepository<FormDefinitio
      */
     Optional<FormDefinitionJpaEntity> findByServiceIdAndServiceTypeIsNullAndStatus(
             UUID serviceId, FormDefinitionStatus status);
+
+    /** The published row for an authored key (V45); empty means the key does not resolve. */
+    Optional<FormDefinitionJpaEntity> findByFormKeyAndStatus(String formKey, FormDefinitionStatus status);
 }

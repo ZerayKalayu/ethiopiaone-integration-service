@@ -98,12 +98,67 @@ public class WorkflowProperties {
      * unless {@code rejectPermanently=true} was set for a terminal rejection.
      */
     public Optional<WorkflowAction> resolveAction(String elementId, Map<String, Object> variables) {
-        if (variables == null || variables.isEmpty()) {
-            return resolveAction(elementId);
-        }
         String baseAction = taskElementIds.get(elementId);
         if (baseAction == null) {
             return Optional.empty();
+        }
+        return applyVariableLogic(baseAction, variables);
+    }
+
+    /**
+     * Role-based fallback for processes whose user tasks are not listed in the
+     * {@code task-element-ids} map (for example BPMN authored in the Atlas
+     * Workflow Modeler, which generates its own element ids such as
+     * {@code UserTask_1}). Infers the base action from the task's candidate
+     * groups and then applies the same variable-aware refinement used for
+     * config-mapped element ids, so completion variables ({@code docValid},
+     * {@code paymentValid}, {@code approved}, {@code rejectPermanently}) still
+     * drive corrections and rejections.
+     *
+     * <p>Candidate groups are matched in priority order (most specific first)
+     * and may be a comma-separated list. Returns empty when no group maps to a
+     * known action, leaving the domain unchanged.</p>
+     *
+     * @param candidateGroupsCsv comma-separated candidate groups of the completed task
+     * @param variables          completion variables (may be null/empty)
+     */
+    public Optional<WorkflowAction> resolveActionByRole(String candidateGroupsCsv,
+                                                        Map<String, Object> variables) {
+        if (candidateGroupsCsv == null || candidateGroupsCsv.isBlank()) {
+            return Optional.empty();
+        }
+        for (String raw : candidateGroupsCsv.split(",")) {
+            String group = raw.trim().toUpperCase(java.util.Locale.ROOT);
+            if (group.isEmpty()) {
+                continue;
+            }
+            String baseAction = switch (group) {
+                case "SUPERVISOR", "APPROVER" -> "APPROVE";
+                case "PAYMENT_OFFICER", "PAYMENT", "CASHIER" -> "PAYMENT_CONFIRMED";
+                case "REVIEWER" -> "VERIFY_DOCUMENTS";
+                case "RECEPTIONIST" -> "MARK_RECEIVED";
+                default -> null;
+            };
+            if (baseAction != null) {
+                return applyVariableLogic(baseAction, variables);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Refines a base action (from either the element-id config or the role
+     * fallback) using the completion variables. Extracted so both paths share
+     * identical semantics.
+     */
+    private Optional<WorkflowAction> applyVariableLogic(String baseAction,
+                                                        Map<String, Object> variables) {
+        if (variables == null || variables.isEmpty()) {
+            try {
+                return Optional.of(WorkflowAction.valueOf(baseAction));
+            } catch (IllegalArgumentException ex) {
+                return Optional.empty();
+            }
         }
 
         boolean terminalReject = resolveBooleanVar(variables, "rejectPermanently").orElse(false);
@@ -136,7 +191,13 @@ public class WorkflowProperties {
                         ? Optional.of(WorkflowAction.REJECT)
                         : Optional.of(WorkflowAction.RETURN_FOR_CORRECTION);
             }
-            default -> resolveAction(elementId);
+            default -> {
+                try {
+                    yield Optional.of(WorkflowAction.valueOf(baseAction));
+                } catch (IllegalArgumentException ex) {
+                    yield Optional.empty();
+                }
+            }
         };
     }
 

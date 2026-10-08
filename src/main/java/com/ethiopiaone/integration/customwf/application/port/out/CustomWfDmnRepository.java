@@ -20,11 +20,14 @@ public interface CustomWfDmnRepository {
 
     List<CustomWfDmn> findByDmnKey(String dmnKey);
 
-    /**
-     * The graph a {@code decisionId} resolves to: the active graph with the
+/**
+     * The graph a decision id resolves to: the active graph with the
      * highest {@code deployedAt} that declares it. Newest deployment wins, so
      * re-deploying an edited table takes effect for instances started
      * afterwards while already-running instances keep their history intact.
      */
     Optional<CustomWfDmn> findLatestActiveByDecisionId(String decisionId);
+
+    /** Find the active (non-retired) DMN graph for a given dmnKey. */
+    Optional<CustomWfDmn> findByDmnKeyAndActiveTrue(String dmnKey);
 }

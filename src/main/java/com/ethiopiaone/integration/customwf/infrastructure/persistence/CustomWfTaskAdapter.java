@@ -63,6 +63,8 @@ public class CustomWfTaskAdapter
                 .elementId(t.elementId())
                 .taskName(t.taskName())
                 .candidateGroups(t.candidateGroups())
+                .formId(t.formId())
+                .formKey(t.formKey())
                 .assignee(t.assignee())
                 .state(t.state().name())
                 .priority(t.priority())
@@ -74,7 +76,8 @@ public class CustomWfTaskAdapter
 
     static CustomWfTask toDomain(CustomWfTaskJpaEntity e) {
         return new CustomWfTask(e.getId(), Long.parseLong(e.getInstanceKey()),
-                e.getTokenId(), e.getElementId(), e.getTaskName(), e.getCandidateGroups(),
+                e.getTokenId(), e.getElementId(), e.getTaskName(), e.getCandidateGroups(), e.getFormId(),
+                e.getFormKey(),
                 e.getAssignee(), CustomWfTaskState.valueOf(e.getState()),
                 e.getPriority() == null ? CustomWfTask.DEFAULT_PRIORITY : e.getPriority(),
                 e.getCreatedAt(), e.getClaimedAt(), e.getCompletedAt());

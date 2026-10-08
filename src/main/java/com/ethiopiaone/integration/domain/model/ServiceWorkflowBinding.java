@@ -10,7 +10,7 @@ import java.util.UUID;
  * BPMN process that handles its workflow. One service -> one process.
  */
 @Getter
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class ServiceWorkflowBinding {

@@ -211,8 +211,8 @@ public final class InMemoryCustomWfPorts {
         public CustomWfTask save(CustomWfTask t) {
             long id = t.id() == null ? seq.incrementAndGet() : t.id();
             CustomWfTask stored = new CustomWfTask(id, t.instanceId(), t.tokenId(), t.elementId(),
-                    t.taskName(), t.candidateGroups(), t.assignee(), t.state(), t.priority(),
-                    t.createdAt(), t.claimedAt(), t.completedAt());
+                    t.taskName(), t.candidateGroups(), t.formId(), t.formKey(), t.assignee(), t.state(),
+                    t.priority(), t.createdAt(), t.claimedAt(), t.completedAt());
             rows.put(id, stored);
             return stored;
         }

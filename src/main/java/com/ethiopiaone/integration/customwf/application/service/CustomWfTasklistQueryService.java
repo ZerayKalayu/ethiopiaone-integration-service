@@ -107,6 +107,8 @@ public class CustomWfTasklistQueryService {
                     task.assignee() == null ? "" : task.assignee(),
                     task.state().name(),
                     task.candidateGroups() == null ? "" : task.candidateGroups(),
+                    task.formId() == null ? "" : task.formId(),
+                    task.formKey() == null ? "" : task.formKey(),
                     task.priority(),
                     String.valueOf(task.createdAt())));
         }

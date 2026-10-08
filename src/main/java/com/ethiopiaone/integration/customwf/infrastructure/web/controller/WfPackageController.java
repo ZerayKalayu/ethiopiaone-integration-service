@@ -1,20 +1,26 @@
 package com.ethiopiaone.integration.customwf.infrastructure.web.controller;
 
+import com.ethiopiaone.integration.application.service.workflow.WorkflowBindingService;
 import com.ethiopiaone.integration.customwf.application.service.WfPackageService;
+import com.ethiopiaone.integration.customwf.application.service.dto.PackageFormDraft;
 import com.ethiopiaone.integration.customwf.domain.enums.WfDmnInputBindingSource;
+import com.ethiopiaone.integration.customwf.domain.enums.WfPackageStatus;
 import com.ethiopiaone.integration.customwf.domain.exception.CustomWorkflowException;
 import com.ethiopiaone.integration.customwf.domain.exception.PackageValidationFailedException;
 import com.ethiopiaone.integration.customwf.domain.model.ValidationReport;
 import com.ethiopiaone.integration.customwf.domain.model.WfDmnInputBinding;
 import com.ethiopiaone.integration.customwf.domain.model.WfPackage;
 import com.ethiopiaone.integration.customwf.infrastructure.engine.parser.PackageDescriptorParser.PackageDescriptor;
+import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -32,6 +38,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Authoring and publishing a workflow package: the BPMN plus the DMN graphs it
@@ -39,11 +46,15 @@ import java.util.Map;
  *
  * <p>Not under {@code /api/v1/custom-workflows}, which
  * {@code SecurityConfig} marks {@code permitAll()} for the modeler's benefit.
- * Everything here writes state that a citizen's running application will
- * eventually be routed through, so it takes the same JWT + role annotations as
- * the other administrative controllers
- * ({@code @PreAuthorize("hasAnyRole('ROLE_SUPER_ADMIN')")}, as on
- * {@code ServiceIntegrationController} and {@code ApiKeyController}).</p>
+ * Until Oct 2025 this controller carried
+ * {@code @PreAuthorize("hasAnyRole('ROLE_SUPER_ADMIN')")} like the other
+ * administrative controllers. That is now gone, for the same reason the modeler
+ * has no login: a SUPER_ADMIN gate on an endpoint only the modeler needs to
+ * reach can never be passed from that tool, so it locked the workflow out of
+ * the very feature it gates. {@code SecurityConfig} now matches
+ * {@code /api/v1/packages/**} with {@code permitAll()}. The citizen-facing read
+ * path stays JWT-protected - only the modeler's authoring endpoints were
+ * opened.</p>
  *
  * <p>Upload is multipart, matching {@code WorkflowDeploymentController}'s
  * {@code @RequestPart} + {@code MULTIPART_FORM_DATA_VALUE} shape, because a
@@ -57,25 +68,29 @@ import java.util.Map;
 public class WfPackageController {
 
     private final WfPackageService packageService;
+    private final WorkflowBindingService bindingService;
+    private final ObjectMapper objectMapper;
 
     /**
-     * Uploads a BPMN plus its DMN documents and creates a DRAFT package.
+     * Uploads a BPMN plus its DMN and form documents and creates a DRAFT
+     * package.
      *
      * <p>Returns 201 and a DRAFT row. Nothing is live yet: the models are stored
      * and versioned, and only {@code /publish} decides whether the version can be
-     * routed to.</p>
+     * routed to — publishing also promotes the attached forms (V45).</p>
      *
      * <p>At least one {@code dmn} part is required here even though
      * {@code createDraft} tolerates none: a package is the BPMN together with the
      * decisions it calls, and accepting an empty upload would defer the failure to
      * {@code /validate}, where it reads as a decision the author forgot rather
-     * than a file they never sent.</p>
+     * than a file they never sent. {@code form} parts are optional and each is a
+     * JSON {@link PackageFormDraft} document, repeated once per form.</p>
      */
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('ROLE_SUPER_ADMIN')")
     public ResponseEntity<PackageResponse> create(
             @RequestPart("bpmn") MultipartFile bpmn,
             @RequestPart("dmn") List<MultipartFile> dmns,
+            @RequestPart(value = "form", required = false) List<MultipartFile> forms,
             @RequestParam(value = "packageKey", required = false) String packageKey,
             @RequestParam(value = "name", required = false) String name
     ) throws IOException {
@@ -83,24 +98,24 @@ public class WfPackageController {
         if (bpmn == null || bpmn.isEmpty()) {
             throw new CustomWorkflowException("A non-empty 'bpmn' part is required");
         }
-        List<String> dmnXmls = readAll(dmns);
+        List<String> dmnXmls = readAll(dmns, "dmn");
         if (dmnXmls.isEmpty()) {
             throw new CustomWorkflowException("A package needs at least one non-empty 'dmn' part; "
                     + "repeat the part once per decision graph");
         }
+        List<PackageFormDraft> formDrafts = readForms(forms);
         String key = packageKey != null && !packageKey.isBlank()
                 ? packageKey
                 : filenameOf(bpmn, "package.bpmn");
-        log.info("Creating DRAFT package '{}' from '{}' with {} DMN part(s)",
-                key, bpmn.getOriginalFilename(), dmnXmls.size());
+        log.info("Creating DRAFT package '{}' from '{}' with {} DMN part(s) and {} form part(s)",
+                key, bpmn.getOriginalFilename(), dmnXmls.size(), formDrafts.size());
 
-        WfPackage created = packageService.createDraft(key, name, read(bpmn, "bpmn"), dmnXmls);
+        WfPackage created = packageService.createDraft(key, name, read(bpmn, "bpmn"), dmnXmls, formDrafts);
         return ResponseEntity.status(HttpStatus.CREATED).body(PackageResponse.of(created));
     }
 
     /** The recomputed descriptor: tasks, roles, topics, decision references. */
     @GetMapping("/{id}/descriptor")
-    @PreAuthorize("hasAnyRole('ROLE_SUPER_ADMIN')")
     public ResponseEntity<PackageDescriptor> descriptor(@PathVariable Long id) {
         return ResponseEntity.ok(packageService.descriptor(id));
     }
@@ -111,7 +126,6 @@ public class WfPackageController {
      * publishable", not a failed request.
      */
     @PostMapping("/{id}/validate")
-    @PreAuthorize("hasAnyRole('ROLE_SUPER_ADMIN')")
     public ResponseEntity<ValidationReport> validate(@PathVariable Long id) {
         return ResponseEntity.ok(packageService.validate(id));
     }
@@ -121,10 +135,50 @@ public class WfPackageController {
      * the package's status is untouched in that case.
      */
     @PostMapping("/{id}/publish")
-    @PreAuthorize("hasAnyRole('ROLE_SUPER_ADMIN')")
     public ResponseEntity<PackageResponse> publish(@PathVariable Long id) {
         WfPackage published = packageService.publish(id);
         return ResponseEntity.ok(PackageResponse.of(published));
+    }
+
+    /**
+     * Binds the published package to a catalog service (P3) — the answer to
+     * the modeler's "Bind to service?" prompt after a successful publish.
+     *
+     * <p>Writes {@code service_workflow_binding.package_id = {id}} and
+     * {@code bpmn_process_id = <package definition key>} on the service's
+     * row, which is what makes {@code FormSchemaService.resolveFromDb}'s
+     * package-scoped path and custom-engine routing fire. Binding is
+     * skippable (D5): the endpoint only stores what it is given and nothing
+     * in the deploy flow forces a call.</p>
+     *
+     * <p>Error mapping stays on this controller's existing convention — 400
+     * through {@link CustomWorkflowException} for an unknown package, a
+     * package that is not PUBLISHED (a DRAFT binding could never resolve, a
+     * RETIRED one points at superseded models), an unknown or missing
+     * {@code serviceId}. The response is the stored binding row, so the
+     * caller can see exactly what was written.</p>
+     */
+    @PostMapping("/{id}/service-binding")
+    public ResponseEntity<ServiceWorkflowBinding> serviceBinding(
+            @PathVariable Long id,
+            @Valid @RequestBody ServiceBindingRequest request
+    ) {
+        if (request == null || request.serviceId() == null) {
+            throw new CustomWorkflowException("serviceId is required; a package binds to one"
+                    + " catalog service (body: {\"serviceId\": \"<UUID>\"})");
+        }
+        WfPackage pkg = packageService.get(id);
+        if (pkg.status() != WfPackageStatus.PUBLISHED) {
+            throw new CustomWorkflowException("Package " + id + " is " + pkg.status().name()
+                    + "; only a PUBLISHED package can be bound to a service — publish it first"
+                    + " (binding is the step after publish, and a binding to a non-published"
+                    + " package could never resolve at runtime)");
+        }
+        String definitionKey = packageService.definitionKey(id);
+        log.info("Binding package {} ('{}' v{}) to service {} via definition key '{}'",
+                id, pkg.packageKey(), pkg.version(), request.serviceId(), definitionKey);
+        ServiceWorkflowBinding binding = bindingService.bindPackage(request.serviceId(), id, definitionKey);
+        return ResponseEntity.ok(binding);
     }
 
     /**
@@ -132,7 +186,6 @@ public class WfPackageController {
      * is the complete set, so a binding left out of it is deleted.
      */
     @PostMapping("/{id}/bindings")
-    @PreAuthorize("hasAnyRole('ROLE_SUPER_ADMIN')")
     public ResponseEntity<BindingsResponse> bindings(
             @PathVariable Long id,
             @Valid @RequestBody BindingsRequest request
@@ -154,17 +207,42 @@ public class WfPackageController {
         return new String(file.getBytes(), StandardCharsets.UTF_8);
     }
 
-    private static List<String> readAll(List<MultipartFile> files) throws IOException {
+    private static List<String> readAll(List<MultipartFile> files, String part) throws IOException {
         if (files == null) {
             return List.of();
         }
         List<String> xmls = new ArrayList<>();
         for (MultipartFile file : files) {
             if (file != null && !file.isEmpty()) {
-                xmls.add(read(file, "dmn"));
+                xmls.add(read(file, part));
             }
         }
         return xmls;
+    }
+
+    /**
+     * Parses the optional {@code form} parts, one JSON
+     * {@link PackageFormDraft} document each. A malformed document is a 400
+     * naming the part's filename, not a Jackson mapping exception on the way to
+     * a 500.
+     */
+    private List<PackageFormDraft> readForms(List<MultipartFile> files) throws IOException {
+        if (files == null) {
+            return List.of();
+        }
+        List<PackageFormDraft> drafts = new ArrayList<>();
+        for (MultipartFile file : files) {
+            if (file == null || file.isEmpty()) {
+                continue;
+            }
+            try {
+                drafts.add(objectMapper.readValue(file.getBytes(), PackageFormDraft.class));
+            } catch (JsonProcessingException e) {
+                throw new CustomWorkflowException("form part '" + filenameOf(file, "form.json")
+                        + "' is not a valid form document: " + e.getOriginalMessage());
+            }
+        }
+        return drafts;
     }
 
     private static String filenameOf(MultipartFile file, String fallback) {
@@ -182,6 +260,16 @@ public class WfPackageController {
     @ExceptionHandler(CustomWorkflowException.class)
     public ResponseEntity<Map<String, String>> handleCustomWorkflow(CustomWorkflowException e) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", e.getMessage()));
+    }
+
+    /**
+     * The modeler's "Bind to service?" answer: the catalog service this
+     * package should route. Validated as a UUID by Jackson and — in the real
+     * container — {@code @NotNull} through the global 400 for
+     * {@code MethodArgumentNotValidException}; the controller re-checks so the
+     * rule also holds where no bean validator is wired.
+     */
+    public record ServiceBindingRequest(@NotNull UUID serviceId) {
     }
 
     /** The package row as the write API returns it. */

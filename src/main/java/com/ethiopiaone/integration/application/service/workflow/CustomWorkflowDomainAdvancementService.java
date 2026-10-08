@@ -76,8 +76,21 @@ public class CustomWorkflowDomainAdvancementService {
 
         Optional<WorkflowAction> actionOpt = workflowProperties.resolveAction(elementId, variables);
         if (actionOpt.isEmpty()) {
-            log.debug("Custom domain bridge: no WorkflowAction for element '{}'; application {} unchanged",
-                    elementId, applicationNumber);
+            // Processes authored in the Atlas Workflow Modeler generate their own
+            // element ids (e.g. UserTask_1) that are not in the task-element-ids
+            // config, so fall back to inferring the action from the task's
+            // candidate groups before giving up on advancing the domain.
+            actionOpt = workflowProperties.resolveActionByRole(candidateGroupsCsv, variables);
+            if (actionOpt.isPresent()) {
+                log.info("Custom domain bridge: element '{}' is not in task-element-ids; " +
+                                "inferred action {} from candidate groups '{}'",
+                        elementId, actionOpt.get(), candidateGroupsCsv);
+            }
+        }
+        if (actionOpt.isEmpty()) {
+            log.debug("Custom domain bridge: no WorkflowAction for element '{}' (candidate groups '{}'); " +
+                            "application {} unchanged",
+                    elementId, candidateGroupsCsv, applicationNumber);
             return;
         }
 

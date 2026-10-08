@@ -108,7 +108,8 @@ public class BpmnXmlParser {
                             topic = DECISION_EVAL_TOPIC;
                         }
                     }
-                    nodes.add(new CustomWfFlowNode(id, attr(e, "name"), type, topic, candidateGroups, incoming, outgoing, customHeaders));
+                    nodes.add(new CustomWfFlowNode(id, attr(e, "name"), type, topic, candidateGroups,
+                            formId(e), formKey(e), incoming, outgoing, customHeaders));
                 }
             }
 
@@ -151,6 +152,50 @@ public class BpmnXmlParser {
             return attr(userTask, "candidateGroups");
         }
         return null;
+    }
+
+    private String formId(Element e) {
+        return formRef(e, "formId");
+    }
+
+    /**
+     * The stable authored key of the bound form (V45):
+     * {@code <ethio:formDefinition formKey="PATIENT_INTAKE"/>}, same element and
+     * same placement rules as {@link #formId(Element)}. Both may be present on
+     * one element during migration off the numeric id; the engine snapshots each
+     * separately and resolves formKey first at read time.
+     *
+     * <p>Uppercased here to match {@code chk_form_definition_form_key_upper}:
+     * the read path compares case-sensitively, so a lower-case key authored in
+     * a foreign tool would otherwise never resolve.</p>
+     */
+    private String formKey(Element e) {
+        String v = formRef(e, "formKey");
+        return v == null ? null : v.toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * Reads one attribute off the {@code <ethio:formDefinition>} element, which
+     * is accepted as a direct child of the task or inside
+     * {@code <extensionElements>} — matching BpmnModelParser so both see the
+     * same binding.
+     *
+     * <p>Deliberately NOT read from an attribute on the bpmn element itself or
+     * on {@code <ethio:userTask>}: those round-trip through the modeler but the
+     * engine has never consumed them, so a form set that way was silently not
+     * served.</p>
+     */
+    private String formRef(Element e, String attribute) {
+        Element fd = firstChild(e, "formDefinition");
+        if (fd == null) {
+            Element ext = firstChild(e, "extensionElements");
+            fd = ext == null ? null : firstChild(ext, "formDefinition");
+        }
+        if (fd == null) {
+            return null;
+        }
+        String v = attr(fd, attribute);
+        return v == null || v.isBlank() ? null : v.trim();
     }
 
     private void calledDecision(Element e, Map<String, String> headers) {

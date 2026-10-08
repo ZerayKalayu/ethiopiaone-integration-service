@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * The four things a package's descriptor cannot know about itself, gathered from
+ * The things a package's descriptor cannot know about itself, gathered from
  * the database by {@code WfPackageService} and handed to the validator as one
  * immutable value.
  *
@@ -33,12 +33,20 @@ import java.util.Set;
  *                            binding is checked against their field keys, since
  *                            {@code wf_dmn_input_binding} deliberately carries no
  *                            {@code form_definition_id} FK — the key is the link
+ * @param resolvableFormKeys  every {@code formKey} a user task may reference and
+ *                            still resolve at runtime after this package
+ *                            publishes (V45): the package's attached form keys,
+ *                            the keys of {@code targetForms}, and every
+ *                            PUBLISHED key anywhere. Matches
+ *                            {@code GET /api/v1/forms/by-key/{key}}, which is
+ *                            the lookup the engine will perform
  */
 public record PackageValidationInputs(
         Set<String> attachedDecisionIds,
         List<WfDmnInputBinding> bindings,
         List<WfTaskRoleOverride> roleOverrides,
-        List<FormDefinition> targetForms
+        List<FormDefinition> targetForms,
+        Set<String> resolvableFormKeys
 ) {
 
     public PackageValidationInputs {
@@ -51,5 +59,8 @@ public record PackageValidationInputs(
         bindings = bindings == null ? List.of() : List.copyOf(bindings);
         roleOverrides = roleOverrides == null ? List.of() : List.copyOf(roleOverrides);
         targetForms = targetForms == null ? List.of() : List.copyOf(targetForms);
+        resolvableFormKeys = resolvableFormKeys == null
+                ? Set.of()
+                : Collections.unmodifiableSet(new LinkedHashSet<>(resolvableFormKeys));
     }
 }

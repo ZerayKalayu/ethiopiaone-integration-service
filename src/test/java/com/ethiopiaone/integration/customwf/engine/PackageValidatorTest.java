@@ -71,7 +71,8 @@ class PackageValidatorTest {
         // variable of any task, so all three are unsourced.
         ValidationReport report = new PackageValidator(productionHandlers())
                 .validate(descriptor, new PackageValidationInputs(
-                        Set.of(DECISION), List.of(), List.of(), List.of()));
+                        Set.of(DECISION), List.of(), List.of(), List.of(),
+                            Set.of()));
 
         assertThat(report.hasErrors()).isTrue();
         assertThat(report.errors())
@@ -101,7 +102,8 @@ class PackageValidatorTest {
         // it as its resultVariable, which is the second half of check 1.
         ValidationReport report = new PackageValidator(productionHandlers())
                 .validate(producerFixture(), new PackageValidationInputs(
-                        Set.of(DECISION), List.of(), List.of(), List.of()));
+                        Set.of(DECISION), List.of(), List.of(), List.of(),
+                            Set.of()));
 
         assertThat(report.errors())
                 .filteredOn(f -> f.code().equals(PackageValidator.DMN_INPUT_UNBOUND))
@@ -122,7 +124,8 @@ class PackageValidatorTest {
                         Set.of(DECISION),
                         allThreeInputsBound(),
                         List.of(),
-                        formWithKeys("applicationType", "reason", "processingOption")));
+                        formWithKeys("applicationType", "reason", "processingOption"),
+                            Set.of()));
 
         assertThat(report.errors())
                 .as("every one of the three DMN inputs is bound, the decision is attached, all five user"
@@ -136,7 +139,8 @@ class PackageValidatorTest {
         // Same fully-bound package; only the gateway conditions are unaccounted for.
         ValidationReport report = new PackageValidator(productionHandlers())
                 .validate(passport(), new PackageValidationInputs(
-                        Set.of(DECISION), allThreeInputsBound(), List.of(), List.of()));
+                        Set.of(DECISION), allThreeInputsBound(), List.of(), List.of(),
+                            Set.of()));
 
         assertThat(report.errors()).isEmpty();
         // approved, docValid, paymentValid, rejectPermanently, returnTo — none is a
@@ -156,7 +160,8 @@ class PackageValidatorTest {
         ValidationReport report = new PackageValidator(productionHandlers())
                 .validate(passport(), new PackageValidationInputs(
                         Set.of(),                      // nothing attached to the package
-                        allThreeInputsBound(), List.of(), List.of()));
+                        allThreeInputsBound(), List.of(), List.of(),
+                            Set.of()));
 
         assertThat(report.errors())
                 .filteredOn(f -> f.code().equals(PackageValidator.DECISION_NOT_ATTACHED))
@@ -177,7 +182,7 @@ class PackageValidatorTest {
         PackageDescriptor descriptor = orphanRoleFixture();
 
         ValidationReport report = new PackageValidator(productionHandlers())
-                .validate(descriptor, new PackageValidationInputs(Set.of(), List.of(), List.of(), List.of()));
+                .validate(descriptor, new PackageValidationInputs(Set.of(), List.of(), List.of(), List.of(), Set.of()));
 
         assertThat(report.errors())
                 .filteredOn(f -> f.code().equals(PackageValidator.TASK_WITHOUT_ROLE))
@@ -196,7 +201,8 @@ class PackageValidatorTest {
                 .validate(descriptor, new PackageValidationInputs(Set.of(), List.of(),
                         List.of(new com.ethiopiaone.integration.customwf.domain.model.WfTaskRoleOverride(
                                 1L, 1L, "UserTask_NoRole", "RECEPTIONIST", null, null)),
-                        List.of()));
+                        List.of(),
+                            Set.of()));
 
         assertThat(report.errors())
                 .filteredOn(f -> f.code().equals(PackageValidator.TASK_WITHOUT_ROLE))
@@ -210,7 +216,7 @@ class PackageValidatorTest {
         PackageDescriptor descriptor = unknownTopicFixture();
 
         ValidationReport report = new PackageValidator(productionHandlers())
-                .validate(descriptor, new PackageValidationInputs(Set.of(), List.of(), List.of(), List.of()));
+                .validate(descriptor, new PackageValidationInputs(Set.of(), List.of(), List.of(), List.of(), Set.of()));
 
         assertThat(report.errors())
                 .filteredOn(f -> f.code().equals(PackageValidator.TOPIC_WITHOUT_HANDLER))
@@ -231,7 +237,7 @@ class PackageValidatorTest {
         PackageDescriptor descriptor = PARSER.parse("no-topic.bpmn", topiclessBpmn(), List.of());
 
         ValidationReport report = new PackageValidator(productionHandlers())
-                .validate(descriptor, new PackageValidationInputs(Set.of(), List.of(), List.of(), List.of()));
+                .validate(descriptor, new PackageValidationInputs(Set.of(), List.of(), List.of(), List.of(), Set.of()));
 
         assertThat(report.errors())
                 .filteredOn(f -> f.code().equals(PackageValidator.SERVICE_TASK_WITHOUT_TOPIC))
@@ -251,7 +257,8 @@ class PackageValidatorTest {
         ValidationReport report = new PackageValidator(productionHandlers())
                 .validate(passport(), new PackageValidationInputs(
                         Set.of(DECISION), bindings, List.of(),
-                        formWithKeys("applicationType", "reason", "processingOption")));
+                        formWithKeys("applicationType", "reason", "processingOption"),
+                            Set.of()));
 
         assertThat(report.errors())
                 .filteredOn(f -> f.code().equals(PackageValidator.FORM_FIELD_NOT_IN_TARGET_FORM))
@@ -273,7 +280,7 @@ class PackageValidatorTest {
                 binding("processingOption", WfDmnInputBindingSource.FORM_FIELD, "anything", null, null));
 
         ValidationReport report = new PackageValidator(productionHandlers())
-                .validate(passport(), new PackageValidationInputs(Set.of(DECISION), bindings, List.of(), List.of()));
+                .validate(passport(), new PackageValidationInputs(Set.of(DECISION), bindings, List.of(), List.of(), Set.of()));
 
         assertThat(report.errors()).isEmpty();
     }
@@ -285,10 +292,64 @@ class PackageValidatorTest {
         PackageValidator validator = new PackageValidator(productionHandlers());
         PackageDescriptor descriptor = passport();
         PackageValidationInputs inputs = new PackageValidationInputs(
-                Set.of(DECISION), List.of(), List.of(), List.of());
+                Set.of(DECISION), List.of(), List.of(), List.of(),
+                    Set.of());
 
         assertThat(validator.validate(descriptor, inputs))
                 .isEqualTo(validator.validate(descriptor, inputs));
+    }
+
+    // ------------------------------------------------------------------ ERROR 6
+
+    @Test
+    void aUserTaskFormKeyNothingCanResolveIsAnErrorNamingThatKey() {
+        PackageDescriptor descriptor = formKeyFixture();
+
+        // One published form exists somewhere, but it carries a different key, so
+        // the reference the task makes is still unresolvable.
+        ValidationReport report = new PackageValidator(productionHandlers())
+                .validate(descriptor, new PackageValidationInputs(
+                        Set.of(), List.of(), List.of(), List.of(),
+                        Set.of("ANOTHER_SERVICE_INTAKE")));
+
+        assertThat(report.errors())
+                .filteredOn(f -> f.code().equals(PackageValidator.FORM_KEY_UNRESOLVED))
+                .singleElement()
+                .satisfies(f -> {
+                    // The parser upper-cases what it reads, so the subject is the
+                    // key as the runtime lookup would receive it.
+                    assertThat(f.subject()).isEqualTo("PASSPORT_INTAKE");
+                    assertThat(f.message())
+                            .contains("UserTask_WithFormKey")
+                            .contains("GET /api/v1/forms/by-key/PASSPORT_INTAKE");
+                });
+    }
+
+    @Test
+    void aUserTaskFormKeySomeReachableFormCarriesIsAccepted() {
+        PackageDescriptor descriptor = formKeyFixture();
+
+        ValidationReport report = new PackageValidator(productionHandlers())
+                .validate(descriptor, new PackageValidationInputs(
+                        Set.of(), List.of(), List.of(), List.of(),
+                        Set.of("PASSPORT_INTAKE")));
+
+        assertThat(report.errors())
+                .noneMatch(f -> f.code().equals(PackageValidator.FORM_KEY_UNRESOLVED));
+    }
+
+    @Test
+    void formKeysAreNotJudgedWhileNothingReachesThePackageWithOne() {
+        PackageDescriptor descriptor = formKeyFixture();
+
+        // No form anywhere carries a key, so no reference is judgeable - the
+        // same rule check 5 applies. The task binding nothing stays legal.
+        ValidationReport report = new PackageValidator(productionHandlers())
+                .validate(descriptor, new PackageValidationInputs(
+                        Set.of(), List.of(), List.of(), List.of(),
+                        Set.of()));
+
+        assertThat(report.errors()).isEmpty();
     }
 
     // ----------------------------------------------------------------- fixtures
@@ -386,6 +447,31 @@ class PackageValidatorTest {
     }
 
     /**
+     * A user task binding its form by key ({@code passport_intake}, upper-cased
+     * by the parser) with a candidate group, so the only check that can fire on
+     * it is the formKey one.
+     */
+    private static PackageDescriptor formKeyFixture() {
+        return PARSER.parse("form-key.bpmn", """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                                  xmlns:ethio="https://ethiopiaone.io/schema/1.0/bpmn"
+                                  id="Defs_FormKey" targetNamespace="http://bpmn.io/schema/bpmn">
+                  <bpmn:process id="form-key" isExecutable="true">
+                    <bpmn:startEvent id="Start" />
+                    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start" targetRef="UserTask_WithFormKey" />
+                    <bpmn:userTask id="UserTask_WithFormKey" name="Intake">
+                      <bpmn:extensionElements>
+                        <ethio:userTask candidateGroups="RECEPTIONIST" />
+                        <ethio:formDefinition formKey="passport_intake" />
+                      </bpmn:extensionElements>
+                    </bpmn:userTask>
+                  </bpmn:process>
+                </bpmn:definitions>
+                """, List.of());
+    }
+
+    /**
      * The real handler beans the dispatcher runs on, so "the topic is registered"
      * means what it means in production rather than "a stub said so". The email
      * handler's two collaborators are never touched by {@code supports()}, which
@@ -415,17 +501,14 @@ class PackageValidatorTest {
                 formFieldKey, derivedFrom, derivedMap, null);
     }
 
+    /** A form whose {@code fields} is a forms-js schema: field keys live under {@code properties}. */
     private static List<FormDefinition> formWithKeys(String... keys) {
-        List<FormFieldDefinition> fields = new java.util.ArrayList<>();
+        Map<String, Object> properties = new java.util.LinkedHashMap<>();
         for (String key : keys) {
-            FormFieldDefinition field = new FormFieldDefinition();
-            field.setKey(key);
-            field.setLabel(key);
-            field.setType(FormFieldType.TEXT);
-            fields.add(field);
+            properties.put(key, Map.of("label", key, "type", "string"));
         }
         return List.of(new FormDefinition(7L, UUID.nameUUIDFromBytes("passport".getBytes(StandardCharsets.UTF_8)),
-                "NEW", 1, "Passport", fields,
+                "NEW", null, 1, "Passport", Map.of("type", "object", "properties", properties),
                 null,
                 com.ethiopiaone.integration.customwf.domain.enums.FormDefinitionStatus.PUBLISHED, null, null));
     }

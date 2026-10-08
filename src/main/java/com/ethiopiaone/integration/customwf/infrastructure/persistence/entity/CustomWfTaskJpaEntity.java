@@ -47,6 +47,23 @@ public class CustomWfTaskJpaEntity {
     @Column(name = "candidate_groups", length = 255)
     private String candidateGroups;
 
+    /**
+     * {@code <ethio:formDefinition formId="..."/>} as parsed from the deployed BPMN,
+     * snapshotted onto the task at creation so a running instance keeps the binding
+     * its definition version had (a later deployment of the same key would otherwise
+     * change the form an in-flight task is supposed to show).
+     */
+    @Column(name = "form_id", length = 255)
+    private String formId;
+
+    /**
+     * {@code <ethio:formDefinition formKey="..."/>} (V45), snapshotted beside
+     * {@code form_id} for the same reason. Resolved at read time through
+     * {@code GET /api/v1/forms/by-key/{key}}, which only returns PUBLISHED rows.
+     */
+    @Column(name = "form_key", length = 255)
+    private String formKey;
+
     @Column(name = "assignee", length = 255)
     private String assignee;
 

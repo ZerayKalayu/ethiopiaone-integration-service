@@ -18,8 +18,9 @@ public record CustomWfTask(
         Long instanceId,
         Long tokenId,
         String elementId,
-        String taskName,
-        String candidateGroups,
+        String taskName,        String candidateGroups,
+        String formId,
+        String formKey,
         String assignee,
         CustomWfTaskState state,
         int priority,
@@ -37,21 +38,22 @@ public record CustomWfTask(
             Long tokenId,
             String elementId,
             String taskName,
-            String candidateGroups
+            String candidateGroups,
+            String formId,
+            String formKey
     ) {
-        return new CustomWfTask(null, instanceId, tokenId, elementId, taskName, candidateGroups,
+        return new CustomWfTask(null, instanceId, tokenId, elementId, taskName, candidateGroups, formId,
+                formKey,
                 null, CustomWfTaskState.CREATED, priorityFor(candidateGroups),
                 LocalDateTime.now(), null, null);
     }
 
     public CustomWfTask withAssigneed(String assignee) {
-        return new CustomWfTask(id, instanceId, tokenId, elementId, taskName, candidateGroups,
-                assignee, CustomWfTaskState.ASSIGNED, priority, createdAt, LocalDateTime.now(), null);
+        return new CustomWfTask(id, instanceId, tokenId, elementId, taskName, candidateGroups, formId, formKey, assignee, CustomWfTaskState.ASSIGNED, priority, createdAt, LocalDateTime.now(), null);
     }
 
     public CustomWfTask withCompleted(String assignee) {
-        return new CustomWfTask(id, instanceId, tokenId, elementId, taskName, candidateGroups,
-                assignee, CustomWfTaskState.COMPLETED, priority, createdAt, claimedAt, LocalDateTime.now());
+        return new CustomWfTask(id, instanceId, tokenId, elementId, taskName, candidateGroups, formId, formKey, assignee, CustomWfTaskState.COMPLETED, priority, createdAt, claimedAt, LocalDateTime.now());
     }
 
     /**

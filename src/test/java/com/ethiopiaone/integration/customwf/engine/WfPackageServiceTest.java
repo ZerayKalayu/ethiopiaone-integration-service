@@ -5,17 +5,21 @@ import com.ethiopiaone.integration.customwf.application.port.out.WfDmnInputBindi
 import com.ethiopiaone.integration.customwf.application.service.CustomWfDmnService;
 import com.ethiopiaone.integration.customwf.application.service.CustomWorkflowEngineService;
 import com.ethiopiaone.integration.customwf.application.service.DmnDecisionEvaluator;
+import com.ethiopiaone.integration.customwf.application.service.FormDefinitionService;
 import com.ethiopiaone.integration.customwf.application.service.PackageValidator;
 import com.ethiopiaone.integration.customwf.application.service.WfPackageService;
+import com.ethiopiaone.integration.customwf.application.service.dto.PackageFormDraft;
 import com.ethiopiaone.integration.customwf.domain.enums.FormDefinitionStatus;
 import com.ethiopiaone.integration.customwf.domain.enums.WfDmnInputBindingSource;
 import com.ethiopiaone.integration.customwf.domain.enums.WfPackageStatus;
 import com.ethiopiaone.integration.customwf.domain.exception.CustomWorkflowException;
 import com.ethiopiaone.integration.customwf.domain.exception.PackageValidationFailedException;
+import com.ethiopiaone.integration.customwf.domain.model.CustomWfDmn;
 import com.ethiopiaone.integration.customwf.domain.model.FormDefinition;
 import com.ethiopiaone.integration.customwf.domain.model.ValidationReport;
 import com.ethiopiaone.integration.customwf.domain.model.WfDmnInputBinding;
 import com.ethiopiaone.integration.customwf.domain.model.WfPackage;
+import com.ethiopiaone.integration.customwf.domain.model.WfPackageForm;
 import com.ethiopiaone.integration.customwf.infrastructure.engine.dmn.FeelScalaEvaluator;
 import com.ethiopiaone.integration.customwf.infrastructure.engine.dmn.parser.DmnXmlParser;
 import com.ethiopiaone.integration.customwf.infrastructure.engine.handler.CustomDecisionEvalHandler;
@@ -26,8 +30,6 @@ import com.ethiopiaone.integration.customwf.infrastructure.engine.parser.BpmnXml
 import com.ethiopiaone.integration.customwf.infrastructure.engine.parser.CustomWfModelParserAdapter;
 import com.ethiopiaone.integration.customwf.infrastructure.engine.parser.PackageDescriptorParser;
 import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
-import com.ethiopiaone.integration.domain.model.form.FormFieldDefinition;
-import com.ethiopiaone.integration.domain.model.form.FormFieldType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -35,8 +37,10 @@ import org.mockito.Mockito;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,15 +61,17 @@ class WfPackageServiceTest {
     private static final String SERVICE_FEE_DMN = "Passport_Service_Fee.dmn";
     private static final String DECISION = "Decision_ServiceFee";
     private static final String PACKAGE_KEY = "passport-application";
-    private static final String PASSPORT_SERVICE_ID = "11111111-1111-1111-1111-111111111111";
+    static final String PASSPORT_SERVICE_ID = "11111111-1111-1111-1111-111111111111";
 
     private InMemoryPackagePorts.Packages packages;
     private InMemoryPackagePorts.PackageDmns packageDmns;
+    private InMemoryPackagePorts.PackageForms packageForms;
     private InMemoryPackagePorts.Bindings bindings;
     private InMemoryPackagePorts.RoleOverrides roleOverrides;
     private InMemoryPackagePorts.Forms forms;
     private InMemoryPackagePorts.Dmns dmns;
     private InMemoryPackagePorts.ServiceBindings serviceBindings;
+    private InMemoryPackagePorts.CatalogServices catalogServices;
     private InMemoryCustomWfPorts.Definitions definitions;
     private WfPackageService service;
 
@@ -73,12 +79,15 @@ class WfPackageServiceTest {
     void setUp() {
         packages = InMemoryPackagePorts.packages();
         packageDmns = InMemoryPackagePorts.packageDmns();
+        packageForms = InMemoryPackagePorts.packageForms();
         bindings = InMemoryPackagePorts.bindings();
         roleOverrides = InMemoryPackagePorts.roleOverrides();
         forms = InMemoryPackagePorts.forms();
         dmns = InMemoryPackagePorts.dmns();
         serviceBindings = InMemoryPackagePorts.serviceBindings();
         definitions = new InMemoryCustomWfPorts.Definitions();
+        catalogServices = InMemoryPackagePorts.catalogServices();
+        catalogServices.seed(UUID.fromString(PASSPORT_SERVICE_ID));
 
         BpmnXmlParser bpmn = new BpmnXmlParser();
         DmnXmlParser dmnParser = new DmnXmlParser();
@@ -87,6 +96,7 @@ class WfPackageServiceTest {
         service = new WfPackageService(
                 packages,
                 packageDmns,
+                packageForms,
                 bindings,
                 roleOverrides,
                 forms,
@@ -95,6 +105,7 @@ class WfPackageServiceTest {
                 serviceBindings,
                 engine(definitions, bpmn),
                 new CustomWfDmnService(dmns, dmnParser),
+                new FormDefinitionService(forms, catalogServices),
                 descriptorParser,
                 new PackageValidator(List.of(
                         new CustomDecisionEvalHandler(
@@ -270,7 +281,7 @@ class WfPackageServiceTest {
     @Test
     void aFormFieldBindingNamingAKeyTheServiceFormLacksIsAnError() {
         WfPackage draft = passportDraft();
-        seedPassportForm(draft.id(), field("applicationType"), field("reason"));
+        seedPassportForm(draft.id(), "applicationType", "reason");
 
         service.replaceBindings(draft.id(), List.of(
                 formField("applicationType", "applicationType"),
@@ -353,7 +364,180 @@ class WfPackageServiceTest {
                 .hasMessageContaining("Duplicate binding");
     }
 
+    // ---------------------------------------------- publish-time lifecycle gate
+
+    @Test
+    void publishingIsRejectedWhileTheRoutedServicesOnlyHaveDraftForms() {
+        WfPackage draft = passportDraft();
+        seedPassportForm(draft.id(), "applicationType");
+        bindAllReadingAFormField(draft.id());
+
+        assertThatThrownBy(() -> service.publish(draft.id()))
+                .isInstanceOf(CustomWorkflowException.class)
+                .hasMessageContaining("no PUBLISHED form");
+
+        assertThat(service.get(draft.id()).status())
+                .as("a rejected publish must not write")
+                .isEqualTo(WfPackageStatus.DRAFT);
+    }
+
+    @Test
+    void publishingSucceedsOnceTheFormIsPublished() {
+        WfPackage draft = passportDraft();
+        FormDefinition seeded = seedPassportForm(draft.id(), "applicationType");
+        bindAllReadingAFormField(draft.id());
+
+        publishForm(seeded);
+
+        WfPackage published = service.publish(draft.id());
+        assertThat(published.status()).isEqualTo(WfPackageStatus.PUBLISHED);
+    }
+
+    @Test
+    void publishingIsRejectedWhenAnAttachedDmnIsNoLongerActive() {
+        WfPackage draft = passportDraft();
+        bindAll(draft.id());
+
+        // The graph was deactivated after the draft was authored.
+        CustomWfDmn attached = dmns.findAll().get(0);
+        dmns.save(new CustomWfDmn(
+                attached.id(), attached.dmnKey(), attached.name(), attached.namespace(),
+                attached.version(), attached.dmnXml(), attached.decisionIds(),
+                false, attached.deployedAt()));
+
+        assertThatThrownBy(() -> service.publish(draft.id()))
+                .isInstanceOf(CustomWorkflowException.class)
+                .hasMessageContaining("is not published");
+
+        assertThat(service.get(draft.id()).status()).isEqualTo(WfPackageStatus.DRAFT);
+    }
+
+    @Test
+    void theGateReportsEveryUnpublishedReferenceAtOnce() {
+        WfPackage draft = passportDraft();
+        seedPassportForm(draft.id(), "applicationType");
+        bindAllReadingAFormField(draft.id());
+        CustomWfDmn attached = dmns.findAll().get(0);
+        dmns.save(new CustomWfDmn(
+                attached.id(), attached.dmnKey(), attached.name(), attached.namespace(),
+                attached.version(), attached.dmnXml(), attached.decisionIds(),
+                false, attached.deployedAt()));
+
+        // One round trip reports both problems, not one per attempt.
+        assertThatThrownBy(() -> service.publish(draft.id()))
+                .hasMessageContaining("no PUBLISHED form")
+                .hasMessageContaining("is not published");
+    }
+
+    // -------------------------------------------------- package forms (V45)
+
+    @Test
+    void aPackageUploadCreatesItsFormsAsDraftsAndPublishingPromotesThem() {
+        WfPackage draft = service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
+                List.of(resource(SERVICE_FEE_DMN)), List.of(intakeForm()));
+
+        List<WfPackageForm> attached = packageForms.findByPackage(draft.id());
+        assertThat(attached).hasSize(1);
+        FormDefinition created = requireForm(attached.get(0).formId());
+        assertThat(created.status()).isEqualTo(FormDefinitionStatus.DRAFT);
+        assertThat(created.formKey())
+                .as("the authored key is normalised to upper case on write")
+                .isEqualTo("PASSPORT_INTAKE");
+        assertThat(created.version()).isEqualTo(1);
+
+        bindAll(draft.id());
+        service.publish(draft.id());
+
+        assertThat(requireForm(attached.get(0).formId()).status())
+                .as("publishing the package publishes its forms in the same transaction")
+                .isEqualTo(FormDefinitionStatus.PUBLISHED);
+    }
+
+    @Test
+    void publishingASecondVersionPromotesItsFormAndRetiresThePriorLineage() {
+        WfPackage v1 = service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
+                List.of(resource(SERVICE_FEE_DMN)), List.of(intakeForm()));
+        Long firstFormId = packageForms.findByPackage(v1.id()).get(0).formId();
+        bindAll(v1.id());
+        service.publish(v1.id());
+
+        WfPackage v2 = service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
+                List.of(resource(SERVICE_FEE_DMN)), List.of(intakeForm()));
+        Long secondFormId = packageForms.findByPackage(v2.id()).get(0).formId();
+        assertThat(secondFormId).isNotEqualTo(firstFormId);
+        assertThat(requireForm(secondFormId).version())
+                .as("one more version of the same (service, type), not a replacement")
+                .isEqualTo(2);
+        bindAll(v2.id());
+        service.publish(v2.id());
+
+        assertThat(requireForm(firstFormId).status())
+                .as("uq_form_definition_published admits one live row per (service, type)")
+                .isEqualTo(FormDefinitionStatus.RETIRED);
+        assertThat(requireForm(secondFormId).status()).isEqualTo(FormDefinitionStatus.PUBLISHED);
+    }
+
+    @Test
+    void publishingIsRejectedWhenAnAttachedFormIsRetired() {
+        WfPackage draft = service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
+                List.of(resource(SERVICE_FEE_DMN)), List.of(intakeForm()));
+        FormDefinition form = requireForm(packageForms.findByPackage(draft.id()).get(0).formId());
+        forms.save(new FormDefinition(
+                form.id(), form.serviceId(), form.serviceType(), form.formKey(), form.version(),
+                form.title(), form.fields(), form.variableMapping(),
+                FormDefinitionStatus.RETIRED, form.createdAt(), form.updatedAt()));
+        bindAll(draft.id());
+
+        assertThatThrownBy(() -> service.publish(draft.id()))
+                .isInstanceOf(CustomWorkflowException.class)
+                .hasMessageContaining("RETIRED");
+        assertThat(service.get(draft.id()).status()).isEqualTo(WfPackageStatus.DRAFT);
+    }
+
+    @Test
+    void publishingIsRejectedWhenAnotherServiceAlreadyOwnsTheKey() {
+        WfPackage draft = service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
+                List.of(resource(SERVICE_FEE_DMN)), List.of(intakeForm()));
+        bindAll(draft.id());
+
+        // A different lineage published the same key first: uq_form_definition_key_published
+        // allows it, so the clash must surface as a 400 naming both owners.
+        UUID otherService = UUID.nameUUIDFromBytes("business-registration".getBytes(StandardCharsets.UTF_8));
+        catalogServices.seed(otherService);
+        forms.save(new FormDefinition(
+                null, otherService, null, "PASSPORT_INTAKE", 1, "Business registration",
+                Map.of(), null, FormDefinitionStatus.PUBLISHED, null, null));
+
+        assertThatThrownBy(() -> service.publish(draft.id()))
+                .isInstanceOf(CustomWorkflowException.class)
+                .hasMessageContaining("already PUBLISHED");
+        assertThat(service.get(draft.id()).status()).isEqualTo(WfPackageStatus.DRAFT);
+    }
+
+    @Test
+    void aUserTaskNamingAFormKeyNothingCanResolveFailsValidation() {
+        // The package ships a form, so there IS something to resolve against -
+        // the task's key simply is not it.
+        WfPackage draft = service.createDraft(PACKAGE_KEY, "Passport", formKeyBpmn(), List.of(),
+                List.of(intakeForm()));
+
+        ValidationReport report = service.validate(draft.id());
+
+        assertThat(report.errors())
+                .filteredOn(f -> f.code().equals(PackageValidator.FORM_KEY_UNRESOLVED))
+                .singleElement()
+                .satisfies(f -> assertThat(f.subject()).isEqualTo("TYPOED_KEY"));
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /** Promotes a seeded DRAFT form to PUBLISHED, as the forms API would. */
+    private void publishForm(FormDefinition form) {
+        forms.save(new FormDefinition(
+                form.id(), form.serviceId(), form.serviceType(), form.formKey(), form.version(), form.title(),
+                form.fields(), form.variableMapping(), FormDefinitionStatus.PUBLISHED,
+                form.createdAt(), form.updatedAt()));
+    }
 
     private WfPackage passportDraft() {
         return service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
@@ -367,8 +551,20 @@ class WfPackageServiceTest {
                 binding("processingOption", "processingOptionVar")));
     }
 
-    /** Routes a service to the package and gives it a form, as cataloguing would. */
-    private void seedPassportForm(Long packageId, FormFieldDefinition... fields) {
+    /** Every input bound, with one of them read from the citizen's form. */
+    private void bindAllReadingAFormField(Long packageId) {
+        service.replaceBindings(packageId, List.of(
+                formField("applicationType", "applicationType"),
+                binding("reason", "reasonVar"),
+                binding("processingOption", "processingOptionVar")));
+    }
+
+    /**
+     * Routes a service to the package and gives it a form, as cataloguing would.
+     * {@code fields} is a forms-js JSON Schema: the field keys the validator
+     * binds against live under {@code properties}.
+     */
+    private FormDefinition seedPassportForm(Long packageId, String... fieldKeys) {
         UUID serviceId = UUID.fromString(PASSPORT_SERVICE_ID);
         serviceBindings.seed(ServiceWorkflowBinding.builder()
                 .id(UUID.randomUUID())
@@ -378,23 +574,61 @@ class WfPackageServiceTest {
                 .packageId(packageId)
                 .active(true)
                 .build());
-        forms.save(new FormDefinition(
-                null, serviceId, "PASSPORT", 1, "Passport", List.of(fields),
+        Map<String, Object> properties = new LinkedHashMap<>();
+        for (String key : fieldKeys) {
+            properties.put(key, Map.of("label", key, "type", "string"));
+        }
+        return forms.save(new FormDefinition(
+                null, serviceId, "PASSPORT", null, 1, "Passport",
+                Map.of("type", "object", "properties", properties),
                 null,
                 FormDefinitionStatus.DRAFT, null, null));
-    }
-
-    private static FormFieldDefinition field(String key) {
-        FormFieldDefinition field = new FormFieldDefinition();
-        field.setKey(key);
-        field.setLabel(key);
-        field.setType(FormFieldType.TEXT);
-        return field;
     }
 
     private static WfDmnInputBinding binding(String input, String derivedFrom) {
         return new WfDmnInputBinding(null, null, DECISION, input, WfDmnInputBindingSource.DERIVED,
                 null, derivedFrom, Map.of(), null);
+    }
+
+    /** The one form every package-form test attaches: keyed, against Passport. */
+    private static PackageFormDraft intakeForm() {
+        return new PackageFormDraft(
+                UUID.fromString(PASSPORT_SERVICE_ID), "PASSPORT", "passport_intake", "Passport intake",
+                Map.of("type", "object",
+                        "properties", Map.of("applicationType", Map.of("label", "Type", "type", "string"))),
+                Map.of());
+    }
+
+    private FormDefinition requireForm(Long formId) {
+        return forms.list().stream()
+                .filter(f -> Objects.equals(f.id(), formId))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No form " + formId + " in the store"));
+    }
+
+    /**
+     * A one-user-task process whose task asks for a key no form carries. The
+     * package attaches {@link #intakeForm()} instead, so
+     * {@code resolvableFormKeys} is non-empty and the check can judge.
+     */
+    private static String formKeyBpmn() {
+        return """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                                  xmlns:ethio="https://ethiopiaone.io/schema/1.0/bpmn"
+                                  id="Defs_FormKey" targetNamespace="http://bpmn.io/schema/bpmn">
+                  <bpmn:process id="form-key" isExecutable="true">
+                    <bpmn:startEvent id="Start" />
+                    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start" targetRef="UserTask_Intake" />
+                    <bpmn:userTask id="UserTask_Intake" name="Intake">
+                      <bpmn:extensionElements>
+                        <ethio:userTask candidateGroups="RECEPTIONIST" />
+                        <ethio:formDefinition formKey="typoed_key" />
+                      </bpmn:extensionElements>
+                    </bpmn:userTask>
+                  </bpmn:process>
+                </bpmn:definitions>
+                """;
     }
 
     private static WfDmnInputBinding formField(String input, String fieldKey) {

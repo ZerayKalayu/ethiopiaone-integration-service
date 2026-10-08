@@ -47,10 +47,14 @@ import java.util.stream.Collectors;
  *       incident when the token reaches it.</li>
  *   <li>{@link #FORM_FIELD_NOT_IN_TARGET_FORM} — a {@code FORM_FIELD} binding
  *       names a field key that exists in no form the package can reach.</li>
+ *   <li>{@link #FORM_KEY_UNRESOLVED} — a user task names a
+ *       {@code <ethio:formDefinition formKey>} that no form this package can
+ *       reach carries, so the tasklist's {@code /forms/by-key/{key}} lookup
+ *       would 404 the first time a citizen opens it.</li>
  * </ol>
  *
  * <p>Warning:</p>
- * <ol start="6">
+ * <ol start="7">
  *   <li>{@link #UNPRODUCED_CONDITION_VARIABLE} — a gateway condition reads a
  *       process variable that nothing in the package declares as producing. A
  *       warning, not an error: the variable may legitimately arrive from outside
@@ -81,6 +85,7 @@ public class PackageValidator {
     public static final String SERVICE_TASK_WITHOUT_TOPIC = "SERVICE_TASK_WITHOUT_TOPIC";
     public static final String TOPIC_WITHOUT_HANDLER = "TOPIC_WITHOUT_HANDLER";
     public static final String FORM_FIELD_NOT_IN_TARGET_FORM = "FORM_FIELD_NOT_IN_TARGET_FORM";
+    public static final String FORM_KEY_UNRESOLVED = "FORM_KEY_UNRESOLVED";
     public static final String UNPRODUCED_CONDITION_VARIABLE = "UNPRODUCED_CONDITION_VARIABLE";
 
     /** The live custom-engine handler registry, injected exactly as the dispatcher takes it. */
@@ -105,6 +110,7 @@ public class PackageValidator {
         userTasksWithoutRole(descriptor, inputs, errors);
         topicsWithoutHandler(descriptor, errors);
         formFieldsOutsideTargetForm(inputs, errors);
+        userTaskFormKeysUnresolved(descriptor, inputs, errors);
         conditionVariablesNobodyProduces(descriptor, inputs, warnings);
 
         return new ValidationReport(errors, warnings);
@@ -289,9 +295,16 @@ public class PackageValidator {
         }
         Set<String> fieldKeys = new LinkedHashSet<>();
         for (FormDefinition form : inputs.targetForms()) {
-            for (FormFieldDefinition field : form.fields()) {
-                if (field.getKey() != null && !field.getKey().isBlank()) {
-                    fieldKeys.add(field.getKey());
+            // FormDefinition now stores full forms-js JSON Schema as Map<String, Object>
+            Map<String, Object> fields = form.fields();
+            if (fields != null && fields.containsKey("properties")) {
+                Map<String, Object> props = (Map<String, Object>) fields.get("properties");
+                if (props != null) {
+                    props.keySet().forEach(key -> {
+                        if (key != null && !key.isBlank()) {
+                            fieldKeys.add(key);
+                        }
+                    });
                 }
             }
         }
@@ -318,14 +331,60 @@ public class PackageValidator {
         return forms.stream()
                 .map(f -> "form " + f.id() + " of service " + f.serviceId()
                         + (f.serviceType() == null ? "" : "/" + f.serviceType())
-                        + " has keys " + f.fields().stream()
-                        .map(FormFieldDefinition::getKey)
-                        .filter(k -> k != null && !k.isBlank())
-                        .toList())
+                        + " has keys " + extractFieldKeys(f).stream()
+                        .sorted()
+                        .collect(Collectors.joining(", ")))
                 .collect(Collectors.joining("; "));
     }
 
-    // ----------------------------------------------------------------- WARN 6
+    private static List<String> extractFieldKeys(FormDefinition form) {
+        Map<String, Object> fields = form.fields();
+        if (fields != null && fields.containsKey("properties")) {
+            Map<String, Object> props = (Map<String, Object>) fields.get("properties");
+            if (props != null) {
+                return props.keySet().stream()
+                        .filter(key -> key != null && !key.isBlank())
+                        .toList();
+            }
+        }
+        return List.of();
+    }
+
+    // ---------------------------------------------------------------- ERROR 6
+
+    /**
+     * A user task's {@code formKey} must resolve once the package publishes:
+     * {@code GET /api/v1/forms/by-key/{key}} returns only a PUBLISHED row, so an
+     * unresolvable key is a tasklist that 404s on first open.
+     *
+     * <p>Skipped when nothing the package can reach carries any key — the package
+     * attaches no form and no service is bound — because then no reference is
+     * judgeable, the same rule check 5 applies. A task binding no form at all is
+     * not an error: the plain variable input is a legitimate task shape.</p>
+     */
+    private void userTaskFormKeysUnresolved(PackageDescriptor descriptor,
+                                            PackageValidationInputs inputs,
+                                            List<Finding> errors) {
+        if (inputs.resolvableFormKeys().isEmpty()) {
+            return;
+        }
+        for (UserTaskDescriptor task : descriptor.userTasks()) {
+            String key = task.formKey();
+            if (key == null || key.isBlank() || inputs.resolvableFormKeys().contains(key)) {
+                continue;
+            }
+            errors.add(new Finding(
+                    FORM_KEY_UNRESOLVED,
+                    key,
+                    "user task '" + task.elementId() + "'"
+                            + (task.name() == null || task.name().isBlank() ? "" : " (" + task.name() + ")")
+                            + " references formKey '" + key + "', which no form this package can reach"
+                            + " carries; GET /api/v1/forms/by-key/" + key + " would not resolve. Attach"
+                            + " the form to the package, correct the key, or remove the form binding."));
+        }
+    }
+
+    // ----------------------------------------------------------------- WARN 7
 
     /**
      * A gateway that branches on a variable nothing declares as producing. A

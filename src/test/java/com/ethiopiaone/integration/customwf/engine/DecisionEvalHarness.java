@@ -14,6 +14,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -86,6 +87,15 @@ final class DecisionEvalHarness {
             return rows.stream()
                     .filter(CustomWfDmn::active)
                     .filter(r -> r.holdsDecision(decisionId))
+                    .sorted(Comparator.comparing(CustomWfDmn::deployedAt).reversed())
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<CustomWfDmn> findByDmnKeyAndActiveTrue(String dmnKey) {
+            return rows.stream()
+                    .filter(CustomWfDmn::active)
+                    .filter(r -> Objects.equals(r.dmnKey(), dmnKey))
                     .sorted(Comparator.comparing(CustomWfDmn::deployedAt).reversed())
                     .findFirst();
         }
