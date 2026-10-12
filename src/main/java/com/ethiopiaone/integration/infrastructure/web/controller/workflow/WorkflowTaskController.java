@@ -1,9 +1,6 @@
 package com.ethiopiaone.integration.infrastructure.web.controller.workflow;
 
-import com.ethiopiaone.integration.application.port.out.WorkflowTaskRepository;
 import com.ethiopiaone.integration.application.service.workflow.WorkflowTaskService;
-import com.ethiopiaone.integration.domain.exception.WorkflowTaskNotFoundException;
-import com.ethiopiaone.integration.domain.model.WorkflowTask;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowTaskClaimRequest;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowTaskCompleteRequest;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowTaskResponse;
@@ -24,7 +21,6 @@ import java.util.List;
 public class WorkflowTaskController {
 
     private final WorkflowTaskService workflowTaskService;
-    private final WorkflowTaskRepository taskRepository;
     private final WorkflowWebMapper mapper;
 
     @GetMapping("/open")
@@ -49,10 +45,9 @@ public class WorkflowTaskController {
     public ResponseEntity<WorkflowTaskResponse> getByKey(
             @PathVariable long userTaskKey
     ) {
-        WorkflowTask task = taskRepository.findByUserTaskKey(userTaskKey)
-                .orElseThrow(() -> new WorkflowTaskNotFoundException(userTaskKey));
-
-        return ResponseEntity.ok(mapper.toTaskResponse(task));
+        return ResponseEntity.ok(
+                mapper.toTaskResponse(workflowTaskService.getTaskByKey(userTaskKey))
+        );
     }
 
     @PostMapping("/{userTaskKey}/claim")

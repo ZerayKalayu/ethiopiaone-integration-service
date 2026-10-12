@@ -2,7 +2,6 @@ package com.ethiopiaone.integration.infrastructure.web.controller.workflow;
 
 import com.ethiopiaone.integration.application.service.workflow.CitizenWorkflowOrchestrationService;
 import com.ethiopiaone.integration.application.service.workflow.WorkflowTaskService;
-import com.ethiopiaone.integration.domain.model.WorkflowTask;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.BusinessTaskClaimRequest;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.BusinessTaskCompleteRequest;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowTaskResponse;
@@ -40,10 +39,16 @@ public class WorkflowBusinessTaskController {
     public ResponseEntity<List<WorkflowTaskResponse>> syncTasks(
             @PathVariable String applicationNumber
     ) {
-        List<WorkflowTask> tasks =
-                orchestrationService.syncOpenTasksForApplication(applicationNumber);
+        // Reconcile the legacy mirror (a no-op for custom-engine applications),
+        // then return the full open-task set from the facade so both engines see
+        // a consistent list.
+        orchestrationService.syncOpenTasksForApplication(applicationNumber);
 
-        return ResponseEntity.ok(mapper.toTaskResponses(tasks));
+        return ResponseEntity.ok(
+                mapper.toTaskResponses(
+                        workflowTaskService.getOpenTasksForApplication(applicationNumber)
+                )
+        );
     }
 
     @PostMapping("/{elementId}/claim")

@@ -69,9 +69,13 @@ services:
       CAMUNDA_REST_PORT: 8080
 
       # ───────── Workflow auto-deploy ─────────
-      ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_ENABLED: "true"
+      # Legacy Camunda auto-deploy is disabled while the custom (Malam)
+      # workflow engine becomes the sole orchestrator. Enabling it re-runs
+      # WorkflowEngineService.deploy on every boot, which is not idempotent
+      # against uq_swb_service_type and crashes the app after 5 retries.
+      ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_ENABLED: "false"
       ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_RESOURCE: "classpath:passport-process-new.bpmn"
-      ETHIOPIAONE_WORKFLOW_DEFINITION_SYNC_ENABLED: "true"
+      ETHIOPIAONE_WORKFLOW_DEFINITION_SYNC_ENABLED: "false"
 
     depends_on:
       ethiopia-one-postgres:

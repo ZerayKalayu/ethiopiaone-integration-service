@@ -10,7 +10,6 @@ import com.ethiopiaone.integration.domain.enums.WorkflowTaskState;
 import com.ethiopiaone.integration.domain.enums.WorkflowTaskState;
 import com.ethiopiaone.integration.domain.exception.CitizenApplicationNotFoundException;
 import com.ethiopiaone.integration.domain.exception.WorkflowDefinitionNotFoundException;
-import com.ethiopiaone.integration.domain.exception.WorkflowInstanceNotFoundException;
 import com.ethiopiaone.integration.domain.model.CitizenApplication;
 import com.ethiopiaone.integration.domain.model.EngineUserTask;
 import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
@@ -99,6 +98,17 @@ public class CitizenWorkflowOrchestrationService {
             Map<String, Object> variables = buildProcessVariables(application, boundProcessId);
             Long packageId = bindingOpt.get().getPackageId();
             return startCustomWorkflowForApplication(application, customDef.get(), variables, packageId);
+        }
+
+        // No active custom-engine definition matched the bound process. The legacy
+        // Camunda/Zeebe fallback below runs only while legacy-camunda-enabled is
+        // true (the default). When disabled, the Malam engine is the only
+        // orchestrator and the application is stored without a workflow instance.
+        if (!workflowProperties.isLegacyCamundaEnabled()) {
+            log.warn("No active custom workflow definition for bound process '{}'; " +
+                            "legacy Camunda path disabled — application {} stored without a workflow instance",
+                    boundProcessId, application.getApplicationNumber());
+            return application;
         }
 
         WorkflowDefinition definition = bindingService.resolveDefinition(application)
@@ -258,9 +268,16 @@ public class CitizenWorkflowOrchestrationService {
 
     @Transactional
     public List<WorkflowTask> syncOpenTasksForApplication(String applicationNumber) {
-        WorkflowInstance instance = instanceRepository.findByBusinessKey(applicationNumber)
-                .orElseThrow(() -> new WorkflowInstanceNotFoundException(applicationNumber));
-        return syncOpenTasks(instance);
+        Optional<WorkflowInstance> instance = instanceRepository.findByBusinessKey(applicationNumber);
+        if (instance.isEmpty()) {
+            // Custom-engine application: the custom engine owns its tasks and
+            // there is no legacy workflow_task mirror to reconcile. Open tasks
+            // are served live via the task facade (/tasks/open), so syncing is a
+            // no-op rather than a WorkflowInstanceNotFoundException.
+            log.debug("No legacy workflow instance for {}; skipping task mirror sync", applicationNumber);
+            return List.of();
+        }
+        return syncOpenTasks(instance.get());
     }
 
     /**

@@ -195,6 +195,10 @@ app:
 ethiopiaone:
   workflow:
     auto-deploy-enabled: ${ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_ENABLED:false}
+    # When true (default) an application with no matching active custom-engine
+    # definition falls back to the legacy Camunda/Zeebe path. Set false to make
+    # the Malam engine the only orchestrator. Default preserves current behaviour.
+    legacy-camunda-enabled: ${ETHIOPIAONE_WORKFLOW_LEGACY_CAMUNDA_ENABLED:true}
     auto-deploy-resource: ${ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_RESOURCE:classpath:passport-process-new.bpmn}
     auto-deploy-resources:
       - classpath:passport-process-new.bpmn

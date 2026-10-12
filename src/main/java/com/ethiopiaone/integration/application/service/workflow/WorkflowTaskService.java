@@ -50,9 +50,13 @@ public class WorkflowTaskService {
     private final com.ethiopiaone.integration.infrastructure.email.TaskNotificationService taskNotificationService;
     private final com.ethiopiaone.integration.customwf.application.port.out.CustomWfTaskRepository customTaskRepository;
     private final com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceRepository customInstanceRepository;
+    private final com.ethiopiaone.integration.customwf.application.service.CustomWorkflowEngineService customEngine;
+    private final CustomWorkflowDomainAdvancementService customWorkflowDomainAdvancementService;
 
     public List<WorkflowTask> getOpenTasks() {
-        return taskRepository.findAllOpen();
+        List<WorkflowTask> tasks = new java.util.ArrayList<>(taskRepository.findAllOpen());
+        customTaskRepository.findOpen().stream().map(this::toEphemeralTask).forEach(tasks::add);
+        return tasks;
     }
 
     /**
@@ -242,7 +246,25 @@ public class WorkflowTaskService {
     }
 
     public List<WorkflowTask> getOpenTasksForApplication(String applicationNumber) {
-        return taskRepository.findOpenByBusinessKey(applicationNumber);
+        List<WorkflowTask> tasks =
+                new java.util.ArrayList<>(taskRepository.findOpenByBusinessKey(applicationNumber));
+        customTaskRepository.findOpen().stream()
+                .filter(t -> applicationNumber.equals(businessKeyForTask(t)))
+                .map(this::toEphemeralTask)
+                .forEach(tasks::add);
+        return tasks;
+    }
+
+    /**
+     * Looks up a task by its key in the legacy engine mirror first, then in the
+     * custom engine. Custom tasks are returned as ephemeral (unsaved) domain
+     * tasks mapped from the custom-engine row; the legacy mirror is never
+     * written for custom-engine tasks.
+     */
+    public WorkflowTask getTaskByKey(long userTaskKey) {
+        return taskRepository.findByUserTaskKey(userTaskKey)
+                .or(() -> customTaskRepository.findById(userTaskKey).map(this::toEphemeralTask))
+                .orElseThrow(() -> new WorkflowTaskNotFoundException(userTaskKey));
     }
 
     public List<WorkflowTask> getOpenTasksForProcessInstance(long processInstanceKey) {
@@ -255,33 +277,65 @@ public class WorkflowTaskService {
 
     @Transactional
     public WorkflowTask claimTask(long userTaskKey, String assignee, String changedBy) {
-        WorkflowTask task = taskRepository.findByUserTaskKey(userTaskKey)
-                .orElseThrow(() -> new WorkflowTaskNotFoundException(userTaskKey));
-        enforceRole(task, changedBy != null ? changedBy : assignee);
-        return claimTaskInternal(task, assignee);
+        Optional<WorkflowTask> legacy = taskRepository.findByUserTaskKey(userTaskKey);
+        if (legacy.isPresent()) {
+            WorkflowTask task = legacy.get();
+            enforceRole(task, changedBy != null ? changedBy : assignee);
+            return claimTaskInternal(task, assignee);
+        }
+
+        com.ethiopiaone.integration.customwf.domain.model.CustomWfTask customTask =
+                customTaskRepository.findById(userTaskKey)
+                        .orElseThrow(() -> new WorkflowTaskNotFoundException(userTaskKey));
+        enforceRole(toEphemeralTask(customTask), changedBy != null ? changedBy : assignee);
+        return toEphemeralTask(customEngine.claimTask(userTaskKey, assignee));
     }
 
     @Transactional
     public WorkflowTask completeTask(long userTaskKey, Map<String, Object> variables, String changedBy) {
-        WorkflowTask task = taskRepository.findByUserTaskKey(userTaskKey)
-                .orElseThrow(() -> new WorkflowTaskNotFoundException(userTaskKey));
+        Optional<WorkflowTask> legacy = taskRepository.findByUserTaskKey(userTaskKey);
+        if (legacy.isPresent()) {
+            WorkflowTask task = legacy.get();
+            String actor = changedBy != null && !changedBy.isBlank()
+                    ? changedBy
+                    : task.getAssignee();
+            if (actor != null && !actor.isBlank()) {
+                enforceRole(task, actor);
+            }
+            Map<String, Object> enriched = ensureGatewayVariables(task.getElementId(), variables);
+            WorkflowTask completed = completeTaskInternal(task, enriched);
+            advanceDomainIfAllowed(
+                    task.getBusinessKey(),
+                    task.getElementId(),
+                    task.getCandidateGroups(),
+                    actor,
+                    null,
+                    enriched
+            );
+            return completed;
+        }
+
+        com.ethiopiaone.integration.customwf.domain.model.CustomWfTask customTask =
+                customTaskRepository.findById(userTaskKey)
+                        .orElseThrow(() -> new WorkflowTaskNotFoundException(userTaskKey));
         String actor = changedBy != null && !changedBy.isBlank()
                 ? changedBy
-                : task.getAssignee();
+                : customTask.assignee();
         if (actor != null && !actor.isBlank()) {
-            enforceRole(task, actor);
+            enforceRole(toEphemeralTask(customTask), actor);
         }
-        Map<String, Object> enriched = ensureGatewayVariables(task.getElementId(), variables);
-        WorkflowTask completed = completeTaskInternal(task, enriched);
-        advanceDomainIfAllowed(
-                task.getBusinessKey(),
-                task.getElementId(),
-                task.getCandidateGroups(),
+        customEngine.completeTask(userTaskKey, variables);
+        // Engine-agnostic domain bridge: the custom engine moves its own token,
+        // so mirror the legacy advanceDomainIfAllowed path to keep the citizen
+        // application status and task notes in step (same pattern as
+        // citizenResubmit and CustomWorkflowController.completeTask).
+        advanceCustomDomain(
+                businessKeyForTask(customTask),
+                customTask.elementId(),
+                customTask.candidateGroups(),
                 actor,
-                null,
-                enriched
-        );
-        return completed;
+                variables);
+        return toEphemeralTask(customTaskRepository.findById(userTaskKey).orElse(customTask));
     }
 
     @Transactional
@@ -291,9 +345,17 @@ public class WorkflowTaskService {
             String assignee,
             String changedBy
     ) {
-        WorkflowTask task = findOpenTask(applicationNumber, elementId);
-        enforceRole(task, changedBy != null ? changedBy : assignee);
-        return claimTaskInternal(task, assignee);
+        WorkflowTask legacyTask = findOpenLegacyTask(applicationNumber, elementId).orElse(null);
+        if (legacyTask != null) {
+            enforceRole(legacyTask, changedBy != null ? changedBy : assignee);
+            return claimTaskInternal(legacyTask, assignee);
+        }
+
+        com.ethiopiaone.integration.customwf.domain.model.CustomWfTask customTask =
+                findOpenCustomTask(applicationNumber, elementId)
+                        .orElseThrow(() -> new WorkflowTaskNotFoundException(null, elementId));
+        enforceRole(toEphemeralTask(customTask), changedBy != null ? changedBy : assignee);
+        return toEphemeralTask(customEngine.claimTask(customTask.id(), assignee));
     }
 
     @Transactional
@@ -306,25 +368,56 @@ public class WorkflowTaskService {
             String decision,
             String correctionReason
     ) {
-        WorkflowTask task = findOpenTask(applicationNumber, elementId);
+        WorkflowTask legacyTask = findOpenLegacyTask(applicationNumber, elementId).orElse(null);
+        if (legacyTask != null) {
+            return completeLegacyTaskByElement(
+                    legacyTask, variables, changedBy, comment, decision, correctionReason);
+        }
+
+        com.ethiopiaone.integration.customwf.domain.model.CustomWfTask customTask =
+                findOpenCustomTask(applicationNumber, elementId)
+                        .orElseThrow(() -> new WorkflowTaskNotFoundException(null, elementId));
+        if (changedBy != null && !changedBy.isBlank()) {
+            enforceRole(toEphemeralTask(customTask), changedBy);
+        }
+        customEngine.completeTask(customTask.id(), variables);
+        // Engine-agnostic domain bridge (see completeTask): the custom engine has
+        // already advanced its token; carry the officer's comment / correction
+        // reason into the bridge variables so the application status and notes
+        // stay in step with the engine.
+        advanceCustomDomain(
+                applicationNumber,
+                customTask.elementId(),
+                customTask.candidateGroups(),
+                changedBy,
+                mergeNotesIntoVariables(variables, comment, correctionReason));
+        return toEphemeralTask(customTaskRepository.findById(customTask.id()).orElse(customTask));
+    }
+
+    private WorkflowTask completeLegacyTaskByElement(
+            WorkflowTask task,
+            Map<String, Object> variables,
+            String changedBy,
+            String comment,
+            String decision,
+            String correctionReason
+    ) {
         if (changedBy != null && !changedBy.isBlank()) {
             enforceRole(task, changedBy);
         }
 
         if ("RETURN_FOR_CORRECTION".equalsIgnoreCase(decision)) {
-            WorkflowTask completed = completeForCorrection(task, variables, changedBy, correctionReason);
-            return completed;
+            return completeForCorrection(task, variables, changedBy, correctionReason);
         }
 
         if ("REJECT".equalsIgnoreCase(decision)) {
-            WorkflowTask completed = completeForRejection(task, variables, changedBy, comment);
-            return completed;
+            return completeForRejection(task, variables, changedBy, comment);
         }
 
-        Map<String, Object> enriched = ensureGatewayVariables(elementId, variables);
+        Map<String, Object> enriched = ensureGatewayVariables(task.getElementId(), variables);
         WorkflowTask completed = completeTaskInternal(task, enriched);
         advanceDomainIfAllowed(
-                applicationNumber,
+                task.getBusinessKey(),
                 task.getElementId(),
                 task.getCandidateGroups(),
                 changedBy,
@@ -497,8 +590,6 @@ public class WorkflowTaskService {
             String returnTo,
             String message
     ) {
-        WorkflowTask task = findOpenTask(applicationNumber, "Citizen_Resubmit");
-
         enforceResubmittable(applicationNumber);
 
         String gatewayTarget = normalizeReturnTarget(returnTo);
@@ -507,23 +598,51 @@ public class WorkflowTaskService {
         variables.put("rejectPermanently", false);
         variables.put("returnTo", gatewayTarget);
 
-        taskNoteService.recordResubmission(
+        WorkflowTask legacyTask = findOpenLegacyTask(applicationNumber, "Citizen_Resubmit").orElse(null);
+        if (legacyTask != null) {
+            taskNoteService.recordResubmission(
+                    applicationNumber,
+                    username,
+                    message,
+                    resubmitTargetStep(gatewayTarget)
+            );
+
+            WorkflowTask completed = completeTaskInternal(legacyTask, variables);
+
+            log.info("Application {} resubmitted by {} returning to {}",
+                    applicationNumber, username, gatewayTarget);
+
+            return completed;
+        }
+
+        com.ethiopiaone.integration.customwf.domain.model.CustomWfTask customTask =
+                findOpenCustomTask(applicationNumber, "Citizen_Resubmit")
+                        .orElseThrow(() -> new WorkflowTaskNotFoundException(null, "Citizen_Resubmit"));
+
+        customEngine.completeTask(customTask.id(), variables);
+
+        // The custom engine owns the domain bridge: this records the
+        // RESUBMISSION note and returns the application to UNDER_REVIEW.
+        customWorkflowDomainAdvancementService.advanceAfterCompletion(
                 applicationNumber,
+                "Citizen_Resubmit",
+                customTask.candidateGroups(),
                 username,
-                message,
-                switch (gatewayTarget) {
-                    case "PAYMENT" -> com.ethiopiaone.integration.domain.enums.WorkflowStep.PAYMENT;
-                    case "SUPERVISOR" -> com.ethiopiaone.integration.domain.enums.WorkflowStep.SUPERVISOR_REVIEW;
-                    default -> com.ethiopiaone.integration.domain.enums.WorkflowStep.DOCUMENT_VERIFICATION;
-                }
+                variables
         );
 
-        WorkflowTask completed = completeTaskInternal(task, variables);
-
-        log.info("Application {} resubmitted by {} returning to {}",
+        log.info("Application {} resubmitted by {} returning to {} (custom engine)",
                 applicationNumber, username, gatewayTarget);
 
-        return completed;
+        return toEphemeralTask(customTaskRepository.findById(customTask.id()).orElse(customTask));
+    }
+
+    private com.ethiopiaone.integration.domain.enums.WorkflowStep resubmitTargetStep(String gatewayTarget) {
+        return switch (gatewayTarget) {
+            case "PAYMENT" -> com.ethiopiaone.integration.domain.enums.WorkflowStep.PAYMENT;
+            case "SUPERVISOR" -> com.ethiopiaone.integration.domain.enums.WorkflowStep.SUPERVISOR_REVIEW;
+            default -> com.ethiopiaone.integration.domain.enums.WorkflowStep.DOCUMENT_VERIFICATION;
+        };
     }
 
     private String normalizeReturnTarget(String returnTo) {
@@ -771,18 +890,129 @@ public class WorkflowTaskService {
         }
     }
 
-    private WorkflowTask findOpenTask(String applicationNumber, String elementId) {
-        WorkflowInstance instance = instanceRepository.findByBusinessKey(applicationNumber)
-                .orElseThrow(() -> new WorkflowInstanceNotFoundException(applicationNumber));
+    /**
+     * Resolves an open legacy (Camunda-mirror) task for the application's
+     * process instance and element, if any. Returns empty when the application
+     * has no tracked legacy instance or no matching open task.
+     */
+    private Optional<WorkflowTask> findOpenLegacyTask(String applicationNumber, String elementId) {
+        return instanceRepository.findByBusinessKey(applicationNumber)
+                .flatMap(instance -> taskRepository.findOpenByProcessInstanceAndElement(
+                        instance.getProcessInstanceKey(), elementId));
+    }
 
-        return taskRepository.findOpenByProcessInstanceAndElement(
-                        instance.getProcessInstanceKey(),
-                        elementId
-                )
-                .orElseThrow(() -> new WorkflowTaskNotFoundException(
-                        instance.getProcessInstanceKey(),
-                        elementId
-                ));
+    /**
+     * Resolves an open custom-engine task by the business key of its instance
+     * and its element id.
+     */
+    private Optional<com.ethiopiaone.integration.customwf.domain.model.CustomWfTask> findOpenCustomTask(
+            String applicationNumber,
+            String elementId
+    ) {
+        return customTaskRepository.findOpen().stream()
+                .filter(t -> elementId.equals(t.elementId()))
+                .filter(t -> applicationNumber.equals(businessKeyForTask(t)))
+                .findFirst();
+    }
+
+    private String businessKeyForTask(
+            com.ethiopiaone.integration.customwf.domain.model.CustomWfTask task) {
+        return customInstanceRepository.findById(task.instanceId())
+                .map(CustomWfInstance::businessKey)
+                .orElse(null);
+    }
+
+    /**
+     * Engine-agnostic domain bridge for custom-engine completions, mirroring
+     * {@link #advanceDomainIfAllowed}. The custom engine owns its own token
+     * movement, so without this call a task completed through the façade would
+     * leave the citizen application status and correction/rejection notes stale
+     * (the bug fixed here). Runs in the caller's transaction so the engine
+     * completion and the domain transition stay atomic, consistent with
+     * {@code citizenResubmit}. No-ops when the application number is unknown or
+     * the element maps to no known workflow action.
+     */
+    private void advanceCustomDomain(
+            String applicationNumber,
+            String elementId,
+            String candidateGroups,
+            String actor,
+            Map<String, Object> variables
+    ) {
+        if (applicationNumber == null || applicationNumber.isBlank() || elementId == null) {
+            return;
+        }
+        customWorkflowDomainAdvancementService.advanceAfterCompletion(
+                applicationNumber, elementId, candidateGroups, actor, variables);
+    }
+
+    /**
+     * Copies the completion variables and folds the façade's standalone
+     * {@code comment} / {@code correctionReason} arguments in as bridge
+     * variables, so {@link CustomWorkflowDomainAdvancementService} records the
+     * same note text the legacy path would. Existing keys are preserved.
+     */
+    private Map<String, Object> mergeNotesIntoVariables(
+            Map<String, Object> variables,
+            String comment,
+            String correctionReason
+    ) {
+        Map<String, Object> merged = new java.util.LinkedHashMap<>();
+        if (variables != null) {
+            merged.putAll(variables);
+        }
+        if (comment != null && !comment.isBlank()) {
+            merged.putIfAbsent("comment", comment);
+        }
+        if (correctionReason != null && !correctionReason.isBlank()) {
+            merged.putIfAbsent("correctionReason", correctionReason);
+        }
+        return merged;
+    }
+
+    /**
+     * Maps a custom-engine task to an ephemeral (unsaved) domain task so the
+     * legacy task façade can present both engines uniformly. The custom id is
+     * surfaced as the {@code userTaskKey} to match the worklist response, and
+     * nothing is written to the legacy mirror.
+     */
+    private WorkflowTask toEphemeralTask(
+            com.ethiopiaone.integration.customwf.domain.model.CustomWfTask task) {
+        return WorkflowTask.builder()
+                .id(UUID.randomUUID())
+                .userTaskKey(task.id())
+                .processInstanceKey(task.instanceId())
+                .elementId(task.elementId())
+                .taskName(task.taskName())
+                .businessKey(businessKeyForTask(task))
+                .assignee(task.assignee())
+                .requiredRole(splitFirst(task.candidateGroups()))
+                .candidateGroups(parseCandidateGroups(task.candidateGroups()))
+                .state(mapCustomTaskState(task.state()))
+                .createdAt(task.createdAt())
+                .claimedAt(task.claimedAt())
+                .completedAt(task.completedAt())
+                .build();
+    }
+
+    private java.util.List<String> parseCandidateGroups(String csv) {
+        if (csv == null || csv.isBlank()) {
+            return java.util.List.of();
+        }
+        return java.util.Arrays.stream(csv.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+    }
+
+    private WorkflowTaskState mapCustomTaskState(
+            com.ethiopiaone.integration.customwf.domain.enums.CustomWfTaskState state) {
+        return switch (state) {
+            case ASSIGNED -> WorkflowTaskState.ASSIGNED;
+            case COMPLETED -> WorkflowTaskState.COMPLETED;
+            case CANCELED -> WorkflowTaskState.CANCELED;
+            case CREATED -> WorkflowTaskState.CREATED;
+        };
     }
 
     private WorkflowTask.WorkflowTaskBuilder copyWith(WorkflowTask task) {

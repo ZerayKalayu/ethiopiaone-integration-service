@@ -31,6 +31,14 @@ public class WorkflowProperties {
 
     private boolean autoDeployEnabled = false;
 
+    /**
+     * When {@code true} (default, current behaviour) an application with no
+     * matching active custom-engine definition falls back to the legacy
+     * Camunda/Zeebe path. Set to {@code false} to make the Malam engine the only
+     * orchestrator (no Camunda fallback). Default keeps existing behaviour.
+     */
+    private boolean legacyCamundaEnabled = true;
+
     private String autoDeployResource = "classpath:passport-process-new.bpmn";
 
     private List<String> autoDeployResources = new ArrayList<>();
