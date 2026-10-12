@@ -23,6 +23,11 @@ public class WfPackageAdapter implements WfPackageRepository {
     }
 
     @Override
+    public void flush() {
+        repo.flush();
+    }
+
+    @Override
     public Optional<WfPackage> findById(Long id) {
         return repo.findById(id).map(mapper::toDomain);
     }

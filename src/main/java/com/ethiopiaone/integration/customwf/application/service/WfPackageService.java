@@ -264,6 +264,14 @@ public class WfPackageService {
                             incumbent.packageKey(), incumbent.version(), pkg.version());
                 });
 
+        // The retirement must be a statement of its own, not an update left for
+        // the pre-commit flush. Both rows are already managed by this point (this
+        // package by get(id), the incumbent by findPublishedByKey), so Hibernate
+        // would issue the two UPDATEs in a flush order of its own choosing — and
+        // publishing first would leave the partial unique index
+        // uq_wf_package_published holding two live rows for the key.
+        packageRepository.flush();
+
         WfPackage published = packageRepository.save(new WfPackage(
                 pkg.id(), pkg.packageKey(), pkg.name(), pkg.version(),
                 WfPackageStatus.PUBLISHED, pkg.definitionId(), now, pkg.createdAt(), now));

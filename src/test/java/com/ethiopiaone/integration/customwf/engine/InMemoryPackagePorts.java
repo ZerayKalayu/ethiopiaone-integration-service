@@ -110,6 +110,11 @@ final class InMemoryPackagePorts {
         }
 
         @Override
+        public void flush() {
+            // Writes land in the map as they are made, so there is nothing to push.
+        }
+
+        @Override
         public Optional<WfPackage> findById(Long id) {
             return Optional.ofNullable(rows.get(id));
         }
