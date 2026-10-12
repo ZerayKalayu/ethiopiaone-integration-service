@@ -153,7 +153,57 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleGeneric(Exception ex) {
         log.error("Unhandled exception: {}", ex.getMessage(), ex);
-        return error(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
+        // Surface a real, actionable cause instead of a fixed generic sentence
+        // so the caller (and the citizen apply UI) can act on it. The full
+        // stack stays in the logs; only a concise, redacted cause goes out.
+        return error(HttpStatus.INTERNAL_SERVER_ERROR, describeCause(ex));
+    }
+
+    private static final int MAX_CAUSE_LENGTH = 300;
+
+    /**
+     * Builds a concise, non-null message describing the real cause of an
+     * otherwise-unhandled exception: the exception type plus its (redacted,
+     * single-line, length-capped) message, or the type alone when there is no
+     * message — so the response never degrades to a generic sentence. Database
+     * statement fragments are masked so the wire response cannot leak SQL while
+     * the operator still sees the full text in the log.
+     */
+    private String describeCause(Exception ex) {
+        String detail = firstNonBlankMessage(ex);
+        if (detail == null) {
+            return "Unhandled " + ex.getClass().getSimpleName();
+        }
+        return ex.getClass().getSimpleName() + ": " + sanitize(detail);
+    }
+
+    private String firstNonBlankMessage(Throwable t) {
+        Throwable cur = t;
+        while (cur != null) {
+            String m = cur.getMessage();
+            if (m != null && !m.isBlank()) {
+                return m;
+            }
+            if (cur.getCause() == cur) {
+                break;
+            }
+            cur = cur.getCause();
+        }
+        return null;
+    }
+
+    private String sanitize(String message) {
+        String flat = message.replaceAll("\\s+", " ").trim();
+        String lower = flat.toLowerCase();
+        if (lower.contains("select ") || lower.contains("insert into")
+                || lower.contains("update ") || lower.contains(" delete ")
+                || lower.contains("create table") || lower.contains("drop table")) {
+            return "[database error — see server logs]";
+        }
+        if (flat.length() > MAX_CAUSE_LENGTH) {
+            return flat.substring(0, MAX_CAUSE_LENGTH) + "…";
+        }
+        return flat;
     }
 
     // ── Helper ────────────────────────────────────────────────────────────────

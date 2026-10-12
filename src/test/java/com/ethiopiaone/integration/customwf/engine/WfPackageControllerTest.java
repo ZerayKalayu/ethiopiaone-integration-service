@@ -156,16 +156,18 @@ class WfPackageControllerTest {
     }
 
     @Test
-    void uploadingWithoutADmnPartIsRejected() throws Exception {
+    void uploadingWithoutADmnPartCreatesABpmnOnlyDraft() throws Exception {
         mvc.perform(multipart("/api/v1/packages")
                         .file(new MockMultipartFile("bpmn", "passport.bpmn",
                                 MediaType.APPLICATION_XML_VALUE, resource(PASSPORT_BPMN).getBytes(StandardCharsets.UTF_8)))
                         .param("packageKey", PACKAGE_KEY))
-                .andExpect(status().is4xxClientError());
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.packageKey").value(PACKAGE_KEY))
+                .andExpect(jsonPath("$.status").value("DRAFT"));
 
         assertThat(packages.list())
-                .as("a rejected upload stores nothing")
-                .isEmpty();
+                .as("a BPMN-only package is stored as a DRAFT; the missing decision surfaces at /validate")
+                .hasSize(1);
     }
 
     // ---------------------------------------------------------------- validate

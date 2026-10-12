@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * against a live service: {@code mvnw test -Dtest=CustomWorkflowOperateStateRestTest}
  * with the service deployed and logged-in credentials matching the seeded users.
  *
- * <p>Drives four scenarios:
+ * <p>Drives five scenarios:
  * <ol>
  *   <li>{@code ACTIVE -> COMPLETED} - start, complete the human task, assert end.</li>
  *   <li>{@code ACTIVE -> SUSPENDED -> ACTIVE (resume)} - suspend a running instance
@@ -38,6 +38,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>{@code ACTIVE -> CANCELED} - cancel a running instance.</li>
  *   <li>{@code ACTIVE -> INCIDENT -> ACTIVE (resolve)} - a service task with an
  *       unhandled topic raises an incident; resolving re-drives it.</li>
+ *   <li>variables written by a service task during the advance survive the
+ *       terminal {@code COMPLETED} write.</li>
  * </ol>
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -111,6 +113,43 @@ class CustomWorkflowOperateStateRestTest {
                 <bpmn:sequenceFlow id="Flow_2" sourceRef="ServiceTask_Fail" targetRef="EndEvent_1" />
                 <bpmn:endEvent id="EndEvent_1">
                   <bpmn:incoming>Flow_2</bpmn:incoming>
+                </bpmn:endEvent>
+              </bpmn:process>
+            </bpmn:definitions>
+            """;
+
+    private static final String BPMN_SERVICE_TASK_VARS = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                              xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+                              xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+                              xmlns:zeebe="http://camunda.org/schema/zeebe/1.0"
+                              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                              xmlns:modeler="http://camunda.org/schema/modeler/1.0"
+                              id="Definitions_1" targetNamespace="http://bpmn.io/schema/bpmn">
+              <bpmn:process id="operate-state-service-vars" isExecutable="true" modeler:executionPlatform="Camunda Cloud">
+                <bpmn:startEvent id="StartEvent_1">
+                  <bpmn:outgoing>Flow_1</bpmn:outgoing>
+                </bpmn:startEvent>
+                <bpmn:sequenceFlow id="Flow_1" sourceRef="StartEvent_1" targetRef="UserTask_Intake" />
+                <bpmn:userTask id="UserTask_Intake" name="Intake">
+                  <bpmn:extensionElements>
+                    <zeebe:userTask />
+                  </bpmn:extensionElements>
+                  <bpmn:incoming>Flow_1</bpmn:incoming>
+                  <bpmn:outgoing>Flow_2</bpmn:outgoing>
+                </bpmn:userTask>
+                <bpmn:sequenceFlow id="Flow_2" sourceRef="UserTask_Intake" targetRef="ServiceTask_Tax" />
+                <bpmn:serviceTask id="ServiceTask_Tax" name="Tax Check">
+                  <bpmn:extensionElements>
+                    <zeebe:taskDefinition type="tax-checker" />
+                  </bpmn:extensionElements>
+                  <bpmn:incoming>Flow_2</bpmn:incoming>
+                  <bpmn:outgoing>Flow_3</bpmn:outgoing>
+                </bpmn:serviceTask>
+                <bpmn:sequenceFlow id="Flow_3" sourceRef="ServiceTask_Tax" targetRef="EndEvent_1" />
+                <bpmn:endEvent id="EndEvent_1">
+                  <bpmn:incoming>Flow_3</bpmn:incoming>
                 </bpmn:endEvent>
               </bpmn:process>
             </bpmn:definitions>
@@ -254,6 +293,31 @@ class CustomWorkflowOperateStateRestTest {
         // working process under the same definition) - not possible for this
         // unhandled topic, so verify cancel from incident instead.
         assertThat(post("/instances/" + key + "/cancel", Map.of()).path("status").asText()).isEqualTo("CANCELED");
+    }
+
+    /**
+     * A service task merges its result into the instance mid-advance, and the
+     * end event then flips the instance to COMPLETED in the same call. Both writes
+     * persist the whole instance row, so the terminal write must re-read the
+     * variables the service task saved - otherwise the merged output is silently
+     * dropped and a completed instance is missing the values it computed.
+     */
+    @Test
+    @Order(5)
+    void serviceTaskVariables_surviveTerminalCompletion() throws Exception {
+        long defId = deploy("operate-state-service-vars", BPMN_SERVICE_TASK_VARS).path("id").asLong();
+        String key = start(defId, "APP-VARS-" + SUBFIX);
+
+        long taskId = get("/instances/" + key).path("tasks").get(0).path("id").asLong();
+        post("/tasks/" + taskId + "/claim", Map.of("assignee", USER));
+        post("/tasks/" + taskId + "/complete", Map.of());
+
+        JsonNode after = get("/instances/" + key);
+        assertThat(after.path("status").asText()).isEqualTo("COMPLETED");
+        assertThat(after.path("variables").path("taxCleared").asBoolean())
+                .as("service-task output must survive the terminal COMPLETED write: %s",
+                        after.path("variables"))
+                .isTrue();
     }
 
     private String start(long defId, String businessKey) throws Exception {

@@ -257,15 +257,15 @@ class FormSchemaServiceTest {
     }
 
     /**
-     * A form-js JSON Schema document — `type`/`properties`/`required`, which
-     * `toFormSchema`'s TEXT-only flattening cannot represent but the citizen
-     * renderer needs verbatim.
+     * A form-js JSON Schema document — `type`/`properties`/`required`, which the flattened
+     * view turns into typed fields and the citizen renderer consumes verbatim.
      */
     private FormDefinition publishedIntakeForm() {
         Map<String, Object> businessType = new LinkedHashMap<>();
         businessType.put("title", "Business type");
         businessType.put("type", "string");
         businessType.put("enum", List.of("sole_proprietorship", "corporation"));
+        businessType.put("x-form-js-type", "select");
 
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("businessType", businessType);
@@ -310,9 +310,105 @@ class FormSchemaServiceTest {
                 .extracting(FormFieldDefinition::getKey)
                 .containsExactly("businessType");
         assertThat(flattened.getFields().get(0).getType())
-                .as("flattening stays lossy (TEXT-only) - form-js consumes the raw form instead")
-                .isEqualTo(FormFieldType.TEXT);
+                .as("types come from the stored document - validation rejects a submit of a")
+                .as("published form's own enum field as TEXT, so TEXT-only flattening is wrong")
+                .isEqualTo(FormFieldType.ENUM);
+        assertThat(flattened.getFields().get(0).getAllowedValues())
+                .containsExactly("sole_proprietorship", "corporation");
+        assertThat(flattened.getFields().get(0).isRequired())
+                .as("the raw required[] array is the only required-flag source a package form has")
+                .isTrue();
+        assertThat(flattened.getFields().get(0).getLabel()).isEqualTo("Business type");
         assertThat(service.resolvePublishedForm(businessServiceId, null)).isPresent();
+    }
+
+    @Test
+    void flattenedViewDerivesNonTextTypesSoAPackageFormCanBeSubmitted() {
+        Map<String, Object> docValid = new LinkedHashMap<>();
+        docValid.put("title", "Documents valid");
+        docValid.put("type", "boolean");
+        docValid.put("x-form-js-type", "checkbox");
+
+        Map<String, Object> fee = new LinkedHashMap<>();
+        fee.put("title", "Fee");
+        fee.put("type", "number");
+        fee.put("x-form-js-type", "number");
+        fee.put("minimum", 0);
+
+        Map<String, Object> name = new LinkedHashMap<>();
+        name.put("title", "Full name");
+        name.put("type", "string");
+        name.put("x-form-js-type", "textfield");
+
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put("docValid", docValid);
+        properties.put("fee", fee);
+        properties.put("fullName", name);
+
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("type", "object");
+        raw.put("properties", properties);
+        raw.put("required", List.of("docValid", "fullName"));
+
+        FormSchemaService service = packageFormService(
+                PUBLISHED_PACKAGE_ID, WfPackageStatus.PUBLISHED,
+                new FormDefinition(1L, businessServiceId, null, "PASSPORT_INTAKE", 1,
+                        "Passport Intake Form", raw, Map.of(), FormDefinitionStatus.PUBLISHED, null, null));
+
+        FormSchema flattened = service.resolveFor(businessServiceId, "Business").orElseThrow();
+        assertThat(flattened.getFields())
+                .extracting(FormFieldDefinition::getType)
+                .containsExactly(FormFieldType.BOOLEAN, FormFieldType.NUMBER, FormFieldType.TEXT);
+
+        // The regression this guards: a checkbox submitted as a boolean used to be rejected
+        // with "serviceFormData.docValid must be of type text". Numbers arrive as JSON numbers
+        // (form-js's number input), which is why validation can stay strict for NUMBER.
+        service.validateServiceFormData(null, businessServiceId, "Business", null,
+                new LinkedHashMap<>(Map.of(
+                        "docValid", Boolean.TRUE,
+                        "fee", 25000,
+                        "fullName", "Abebe Bekele")));
+    }
+
+    /**
+     * A checkbox must arrive as a real JSON boolean. The defect this pins: the
+     * citizen /apply page used to stringify booleans, so a published form's own
+     * checkbox ("docValid") was submitted as "true" and rejected with
+     * "serviceFormData.docValid must be of type boolean". Validation is NOT
+     * loosened here — the boolean is the correct wire type, and the client is
+     * fixed to send it (ApplyPage no longer stringifies). This asserts the
+     * server contract is exact: a stringified boolean is still a violation.
+     */
+    @Test
+    void rejectsAStringifiedBooleanButAcceptsTheNativeBoolean() {
+        Map<String, Object> docValid = new LinkedHashMap<>();
+        docValid.put("title", "Documents valid");
+        docValid.put("type", "boolean");
+        docValid.put("x-form-js-type", "checkbox");
+
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put("docValid", docValid);
+
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("type", "object");
+        raw.put("properties", properties);
+        raw.put("required", List.of("docValid"));
+
+        FormSchemaService service = packageFormService(
+                PUBLISHED_PACKAGE_ID, WfPackageStatus.PUBLISHED,
+                new FormDefinition(1L, businessServiceId, null, "PASSPORT_INTAKE", 1,
+                        "Passport Intake Form", raw, Map.of(), FormDefinitionStatus.PUBLISHED, null, null));
+
+        // A stringified boolean is rejected (the bug the /apply page caused).
+        assertThatThrownBy(() -> service.validateServiceFormData(null, businessServiceId, "Business", null,
+                new LinkedHashMap<>(Map.of("docValid", "true"))))
+                .isInstanceOf(CitizenApplicationValidationException.class)
+                .satisfies(ex -> assertThat(((CitizenApplicationValidationException) ex).getViolations())
+                        .anyMatch(v -> v.contains("docValid") && v.contains("boolean")));
+
+        // The native boolean is accepted.
+        service.validateServiceFormData(null, businessServiceId, "Business", null,
+                new LinkedHashMap<>(Map.of("docValid", Boolean.TRUE)));
     }
 
     @Test

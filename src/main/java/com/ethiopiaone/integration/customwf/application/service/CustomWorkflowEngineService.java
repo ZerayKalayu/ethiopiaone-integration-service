@@ -473,10 +473,17 @@ public class CustomWorkflowEngineService {
             case PARALLEL_GATEWAY -> handleParallelGateway(instance, model, token, node, depth);
             case SERVICE_TASK -> {
                 Map<String, Object> result;
+                // Dispatch on the latest persisted variables, not on the snapshot
+                // this recursion carries: an earlier node in the same advance may
+                // already have merged variables (a decision output, a simulation
+                // result) that this task's topic reads.
+                Map<String, Object> dispatchVars = instanceRepository.findById(instance.id())
+                        .map(CustomWfInstance::variables)
+                        .orElse(instance.variables());
                 try {
-result = serviceTaskDispatcher.dispatch(
+                    result = serviceTaskDispatcher.dispatch(
                             instance.instanceKey(), node.id(), node.taskTopic(),
-                            instance.variables(), node.customHeaders());
+                            dispatchVars, node.customHeaders());
                 } catch (RuntimeException ex) {
                     raiseIncident(instance, token, node,
                             "Service task '" + node.id() + "' failed: " + ex.getMessage());
@@ -649,10 +656,19 @@ case PARALLEL_GATEWAY -> handleParallelGateway(instance, model, token, target, d
     private void finishIfNoActiveTokens(CustomWfInstance instance) {
         List<CustomWfToken> active = tokenRepository.findByInstanceKeyAndState(
                 instance.id(), CustomWfTokenState.ACTIVE);
-        if (active.isEmpty() && instance.status() == CustomWfInstanceStatus.ACTIVE) {
-            instance = withTerminalStatus(instance, CustomWfInstanceStatus.COMPLETED,
-                    CustomWfTransitionType.COMPLETED, null, null);
-            log.info("Custom engine: instance {} completed", instance.instanceKey());
+        if (active.isEmpty()) {
+            // Every status change re-persists the whole instance row, including
+            // its variable snapshot, so the snapshot this caller holds must be the
+            // latest one. An instance that ran service tasks earlier in this same
+            // advance (a business rule task publishing serviceFee, for example)
+            // has variables merged and saved under a row this snapshot predates -
+            // writing it back here would silently drop them.
+            CustomWfInstance latest = instanceRepository.findById(instance.id()).orElse(instance);
+            if (latest.status() == CustomWfInstanceStatus.ACTIVE) {
+                withTerminalStatus(latest, CustomWfInstanceStatus.COMPLETED,
+                        CustomWfTransitionType.COMPLETED, null, null);
+                log.info("Custom engine: instance {} completed", latest.instanceKey());
+            }
         }
     }
 
@@ -663,7 +679,11 @@ case PARALLEL_GATEWAY -> handleParallelGateway(instance, model, token, target, d
      */
     private void raiseIncident(CustomWfInstance instance, CustomWfToken token,
                                CustomWfFlowNode node, String message) {
-        CustomWfInstance next = instance.withStatusAndIncident(
+        // Same reason as finishIfNoActiveTokens: a service task can fail after an
+        // earlier node in this advance already merged variables, and the status
+        // write re-persists that stale snapshot.
+        CustomWfInstance current = instanceRepository.findById(instance.id()).orElse(instance);
+        CustomWfInstance next = current.withStatusAndIncident(
                 CustomWfInstanceStatus.INCIDENT, node.id(), message);
         next = changeStatus(next, CustomWfInstanceStatus.INCIDENT,
                 CustomWfTransitionType.INCIDENT, node.id(), message);

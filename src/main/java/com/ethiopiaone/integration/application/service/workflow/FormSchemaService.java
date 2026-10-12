@@ -15,10 +15,13 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class FormSchemaService {
@@ -125,33 +128,105 @@ public class FormSchemaService {
         return formDefinitionRepository.findPublishedForService(serviceId, typeCode);
     }
 
+    /**
+     * Flattens a published forms-js JSON Schema into the legacy TEXT/number/... field list.
+     *
+     * <p>The flattening used to type every field {@link FormFieldType#TEXT}, which was safe
+     * only while {@code form_definition} rows came from the YAML catalogue. A published
+     * package form is authored in the modeler's form-js editor, so it carries real types —
+     * {@code "type": "boolean"} for a checkbox, {@code enum} for a select — and hard-coding
+     * TEXT made {@link #validateServiceFormData} reject the published form's own submissions
+     * with "serviceFormData.docValid must be of type text". The types are therefore derived
+     * from the stored document (see {@link #deriveType}); citizens still render the <em>raw</em>
+     * schema with form-js, so this view only has to be faithful enough to validate and coerce.</p>
+     */
     private FormSchema toFormSchema(FormDefinition formDef) {
         FormSchema schema = new FormSchema();
         schema.setTitle(formDef.title());
-        // FormDefinition now stores full forms-js JSON Schema as Map<String, Object>;
-        // convert to List<FormFieldDefinition> for backward compatibility with FormSchema DTO
-        if (formDef.fields() != null && formDef.fields().containsKey("properties")) {
-            Map<String, Object> props = (Map<String, Object>) formDef.fields().get("properties");
-            List<FormFieldDefinition> fieldList = props.entrySet().stream()
-                    .map(entry -> {
-                        FormFieldDefinition fd = new FormFieldDefinition();
-                        fd.setKey(entry.getKey());
-                        fd.setLabel(entry.getKey()); // use key as label if no explicit label
-                        // Default type to TEXT for forms-js schema fields without explicit type
-                        try {
-                            fd.setType(FormFieldType.valueOf("TEXT"));
-                        } catch (IllegalArgumentException e) {
-                            fd.setType(FormFieldType.TEXT);
-                        }
-                        return fd;
-                    })
-                    .toList();
+        Map<String, Object> fields = formDef.fields();
+        if (fields != null && fields.get("properties") instanceof Map<?, ?> props) {
+            Set<String> requiredKeys = requiredKeys(fields.get("required"));
+            List<FormFieldDefinition> fieldList = new ArrayList<>();
+            for (Map.Entry<?, ?> entry : props.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                Map<String, Object> raw = entry.getValue() instanceof Map<?, ?> m
+                        ? castMap(m)
+                        : Map.of();
+                fieldList.add(fieldFromRawSchema(key, raw, requiredKeys.contains(key)));
+            }
             schema.setFields(fieldList);
         } else {
+            // A form-js authoring document ({type, components: [...]}) carries no JSON Schema
+            // properties; nothing to validate against, same as a row with no fields at all.
             schema.setFields(List.of());
         }
         schema.setVariableMapping(formDef.variableMapping());
         return schema;
+    }
+
+    private static Map<String, Object> castMap(Map<?, ?> source) {
+        Map<String, Object> copy = new LinkedHashMap<>();
+        source.forEach((k, v) -> copy.put(String.valueOf(k), v));
+        return copy;
+    }
+
+    private static Set<String> requiredKeys(Object rawRequired) {
+        if (!(rawRequired instanceof List<?> list)) {
+            return Set.of();
+        }
+        return list.stream().map(String::valueOf).collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private static FormFieldDefinition fieldFromRawSchema(String key, Map<String, Object> raw,
+                                                          boolean required) {
+        FormFieldDefinition fd = new FormFieldDefinition();
+        fd.setKey(key);
+        fd.setLabel(raw.get("title") instanceof String title && !title.isBlank() ? title : key);
+        fd.setType(deriveType(raw));
+        fd.setRequired(required);
+        if (raw.get("enum") instanceof List<?> choices) {
+            fd.setAllowedValues(choices.stream().map(String::valueOf).toList());
+        }
+        if (raw.get("maxLength") instanceof Number maxLength) {
+            fd.setMaxLength(maxLength.intValue());
+        }
+        if (raw.get("minimum") instanceof Number min) {
+            fd.setMin(min.doubleValue());
+        }
+        if (raw.get("maximum") instanceof Number max) {
+            fd.setMax(max.doubleValue());
+        }
+        return fd;
+    }
+
+    /**
+     * {@code x-form-js-type} first, because it names the actual control the citizen filled in;
+     * JSON Schema {@code type} second; {@code enum} presence decides ENUM over TEXT. Unknown
+     * shapes fall back to TEXT, which is what every YAML-configured field already was.
+     */
+    private static FormFieldType deriveType(Map<String, Object> raw) {
+        boolean hasEnum = raw.get("enum") instanceof List<?>;
+        String formJsType = raw.get("x-form-js-type") instanceof String s ? s : null;
+        if (formJsType != null) {
+            return switch (formJsType) {
+                case "checkbox", "checklist" -> FormFieldType.BOOLEAN;
+                case "number" -> FormFieldType.NUMBER;
+                case "datetime" -> FormFieldType.DATE;
+                case "select", "taglist" -> hasEnum ? FormFieldType.ENUM : FormFieldType.TEXT;
+                default -> hasEnum ? FormFieldType.ENUM : FormFieldType.TEXT;
+            };
+        }
+        Object jsonType = raw.get("type");
+        if ("boolean".equals(jsonType)) {
+            return FormFieldType.BOOLEAN;
+        }
+        if ("number".equals(jsonType) || "integer".equals(jsonType)) {
+            return FormFieldType.NUMBER;
+        }
+        if (hasEnum) {
+            return FormFieldType.ENUM;
+        }
+        return FormFieldType.TEXT;
     }
 
     private Optional<FormSchema> schemaFor(

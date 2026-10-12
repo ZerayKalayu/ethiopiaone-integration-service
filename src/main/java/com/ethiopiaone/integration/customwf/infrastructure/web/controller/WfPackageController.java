@@ -79,17 +79,18 @@ public class WfPackageController {
      * and versioned, and only {@code /publish} decides whether the version can be
      * routed to — publishing also promotes the attached forms (V45).</p>
      *
-     * <p>At least one {@code dmn} part is required here even though
-     * {@code createDraft} tolerates none: a package is the BPMN together with the
-     * decisions it calls, and accepting an empty upload would defer the failure to
-     * {@code /validate}, where it reads as a decision the author forgot rather
-     * than a file they never sent. {@code form} parts are optional and each is a
-     * JSON {@link PackageFormDraft} document, repeated once per form.</p>
+     * <p>The {@code dmn} parts are optional: a package may be BPMN-only, or
+     * BPMN plus forms, with no decision graph at all. {@code createDraft}
+     * tolerates an empty decision list, and a {@code businessRuleTask} that
+     * names a decision with no attached graph is surfaced by {@code /validate}
+     * as {@code DECISION_NOT_ATTACHED} rather than rejected here. {@code form}
+     * parts are optional too, each a JSON {@link PackageFormDraft} document,
+     * repeated once per form.</p>
      */
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<PackageResponse> create(
             @RequestPart("bpmn") MultipartFile bpmn,
-            @RequestPart("dmn") List<MultipartFile> dmns,
+            @RequestPart(value = "dmn", required = false) List<MultipartFile> dmns,
             @RequestPart(value = "form", required = false) List<MultipartFile> forms,
             @RequestParam(value = "packageKey", required = false) String packageKey,
             @RequestParam(value = "name", required = false) String name
@@ -99,10 +100,6 @@ public class WfPackageController {
             throw new CustomWorkflowException("A non-empty 'bpmn' part is required");
         }
         List<String> dmnXmls = readAll(dmns, "dmn");
-        if (dmnXmls.isEmpty()) {
-            throw new CustomWorkflowException("A package needs at least one non-empty 'dmn' part; "
-                    + "repeat the part once per decision graph");
-        }
         List<PackageFormDraft> formDrafts = readForms(forms);
         String key = packageKey != null && !packageKey.isBlank()
                 ? packageKey
