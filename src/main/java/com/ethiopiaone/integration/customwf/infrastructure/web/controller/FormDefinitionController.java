@@ -90,6 +90,19 @@ public class FormDefinitionController {
     }
 
     /**
+     * Retires a form version, freeing its {@code formKey}. The case this exists
+     * for is a service-wide replacement of a legacy typed form: publishing only
+     * retires the incumbent of the same {@code (service_id, service_type)}, so a
+     * typed row of a different lineage has to be retired first or
+     * {@code uq_form_definition_key_published} (global on {@code form_key})
+     * makes the replacement unpublishable.
+     */
+    @PostMapping("/{id}/retire")
+    public ResponseEntity<FormResponse> retire(@PathVariable Long id) {
+        return ResponseEntity.ok(FormResponse.of(formService.retire(id)));
+    }
+
+    /**
      * Detail read. Unlike {@link #list()} this carries the stored
      * {@code schema} and {@code variableMapping}, which is what makes a form
      * loadable back into the modeler's editor instead of only being inspectable

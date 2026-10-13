@@ -142,6 +142,36 @@ public class FormDefinitionService {
     }
 
     /**
+     * Retires a form version, freeing its {@code formKey} for a replacement.
+     *
+     * <p>{@link #publish(Long)} only retires the incumbent of the <em>same</em>
+     * {@code (service_id, service_type)} lineage. When the replacement is
+     * service-wide ({@code serviceType = null}) it does not overlap the legacy
+     * typed row it must supersede, yet {@code uq_form_definition_key_published}
+     * is global on {@code form_key} — so the typed row has to be retired
+     * explicitly before the replacement can claim the key. This is that call.</p>
+     *
+     * <p>A DRAFT may be retired too (an abandoned authoring attempt), but a row
+     * already RETIRED is refused: retirement is terminal, matching
+     * {@code WfPackageStatus}.</p>
+     */
+    @Transactional
+    public FormDefinition retire(Long id) {
+        FormDefinition form = get(id);
+        if (form.status() == FormDefinitionStatus.RETIRED) {
+            throw new CustomWorkflowException("Form " + id + " is already RETIRED; retirement is terminal");
+        }
+
+        FormDefinition retired = formRepository.save(new FormDefinition(
+                form.id(), form.serviceId(), form.serviceType(), form.formKey(), form.version(), form.title(),
+                form.fields(), form.variableMapping(), FormDefinitionStatus.RETIRED,
+                form.createdAt(), LocalDateTime.now()));
+        log.info("Form {} of service {}{} retired", id, form.serviceId(),
+                form.serviceType() == null ? "" : "/" + form.serviceType());
+        return retired;
+    }
+
+    /**
      * Looks a form up by id.
      *
      * <p>{@code FormDefinitionRepository} has no {@code findById} — the V40 step
