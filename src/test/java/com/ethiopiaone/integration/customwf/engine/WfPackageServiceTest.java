@@ -364,6 +364,66 @@ class WfPackageServiceTest {
                 .hasMessageContaining("Duplicate binding");
     }
 
+    // --------------------------------------------------- auto-bind (modeler flow)
+
+    @Test
+    void validatingADraftAutoBindsUnboundInputsMatchingAttachedFormFields() {
+        // The modeler flow: a package whose intake form's field names ARE the
+        // DMN input names, and no bindings editor call. Validation must bind
+        // each unbound input to its same-named field instead of rejecting it.
+        WfPackage draft = service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
+                List.of(resource(SERVICE_FEE_DMN)), List.of(matchingIntakeForm()));
+
+        assertThat(service.validate(draft.id()).errors())
+                .as("every input now has a form-field source, so nothing is unbound")
+                .isEmpty();
+
+        List<WfDmnInputBinding> created = bindings.findByPackage(draft.id());
+        assertThat(created).hasSize(3);
+        assertThat(created).allSatisfy(binding -> {
+            assertThat(binding.source()).isEqualTo(WfDmnInputBindingSource.FORM_FIELD);
+            assertThat(binding.formFieldKey()).isEqualTo(binding.inputName());
+        });
+
+        // Idempotent: a second validation creates no duplicate rows.
+        service.validate(draft.id());
+        assertThat(bindings.findByPackage(draft.id())).hasSize(3);
+    }
+
+    @Test
+    void validatingADraftLeavesInputsWithNoMatchingFieldUnbound() {
+        // The attached form only carries 'applicationType'; reason and
+        // processingOption have no same-named field, so they must stay unbound
+        // errors — auto-binding must not invent sources that cannot be read.
+        WfPackage draft = service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
+                List.of(resource(SERVICE_FEE_DMN)), List.of(intakeForm()));
+
+        ValidationReport report = service.validate(draft.id());
+
+        assertThat(report.errors())
+                .filteredOn(f -> f.code().equals(PackageValidator.DMN_INPUT_UNBOUND))
+                .hasSize(2);
+        assertThat(bindings.findByPackage(draft.id()))
+                .singleElement()
+                .satisfies(binding -> {
+                    assertThat(binding.inputName()).isEqualTo("applicationType");
+                    assertThat(binding.source()).isEqualTo(WfDmnInputBindingSource.FORM_FIELD);
+                });
+    }
+
+    @Test
+    void aDraftWithNoReachableFormAutoBindsNothing() {
+        // No attached form and no service routed to the package: nothing to match
+        // field keys against, so all three inputs stay unbound (the pre-change
+        // behaviour, preserved for the standalone-BPMN authoring path).
+        WfPackage draft = passportDraft();
+
+        assertThat(service.validate(draft.id()).errors())
+                .filteredOn(f -> f.code().equals(PackageValidator.DMN_INPUT_UNBOUND))
+                .hasSize(3);
+        assertThat(bindings.findByPackage(draft.id())).isEmpty();
+    }
+
     // ---------------------------------------------- publish-time lifecycle gate
 
     @Test
@@ -597,6 +657,20 @@ class WfPackageServiceTest {
                 Map.of("type", "object",
                         "properties", Map.of("applicationType", Map.of("label", "Type", "type", "string"))),
                 Map.of());
+    }
+
+    /**
+     * The modeler-shaped intake form: service-wide (no type), and one field per
+     * {@code Decision_ServiceFee} input, named exactly as the input.
+     */
+    private static PackageFormDraft matchingIntakeForm() {
+        Map<String, Object> properties = new LinkedHashMap<>();
+        for (String key : List.of("applicationType", "reason", "processingOption")) {
+            properties.put(key, Map.of("label", key, "type", "string"));
+        }
+        return new PackageFormDraft(
+                UUID.fromString(PASSPORT_SERVICE_ID), null, "PASSPORT_INTAKE", "Passport intake",
+                Map.of("type", "object", "properties", properties), Map.of());
     }
 
     private FormDefinition requireForm(Long formId) {

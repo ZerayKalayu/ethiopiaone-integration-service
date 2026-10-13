@@ -12,6 +12,7 @@ import com.ethiopiaone.integration.customwf.application.port.out.WfTaskRoleOverr
 import com.ethiopiaone.integration.customwf.application.service.dto.PackageFormDraft;
 import com.ethiopiaone.integration.customwf.application.service.dto.PackageValidationInputs;
 import com.ethiopiaone.integration.customwf.domain.enums.FormDefinitionStatus;
+import com.ethiopiaone.integration.customwf.domain.enums.WfDmnInputBindingSource;
 import com.ethiopiaone.integration.customwf.domain.enums.WfPackageStatus;
 import com.ethiopiaone.integration.customwf.domain.exception.CustomWorkflowException;
 import com.ethiopiaone.integration.customwf.domain.exception.PackageValidationFailedException;
@@ -24,7 +25,9 @@ import com.ethiopiaone.integration.customwf.domain.model.WfPackage;
 import com.ethiopiaone.integration.customwf.domain.model.WfPackageDmn;
 import com.ethiopiaone.integration.customwf.domain.model.WfPackageForm;
 import com.ethiopiaone.integration.customwf.infrastructure.engine.parser.PackageDescriptorParser;
+import com.ethiopiaone.integration.customwf.infrastructure.engine.parser.PackageDescriptorParser.DecisionInputDescriptor;
 import com.ethiopiaone.integration.customwf.infrastructure.engine.parser.PackageDescriptorParser.PackageDescriptor;
+import com.ethiopiaone.integration.customwf.infrastructure.engine.parser.PackageDescriptorParser.ServiceTaskDescriptor;
 import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -186,9 +189,113 @@ public class WfPackageService {
     }
 
     /** The publish gate, callable on its own so an author can check before trying. */
-    @Transactional(readOnly = true)
+    @Transactional
     public ValidationReport validate(Long id) {
+        autoBindUnboundInputsFromForms(id);
         return validator.validate(descriptor(id), validationInputs(id));
+    }
+
+    /**
+     * The modeler flow (V45) ships a package's intake form whose field names are
+     * the DMN input names — the same names the runtime reads from the instance
+     * variables when a {@code FORM_FIELD} binding fires. But {@link PackageValidator}
+     * rejects any referenced decision input that has no {@code wf_dmn_input_binding}
+     * and is not a task's output variable ({@code DMN_INPUT_UNBOUND}), and nothing
+     * in the modeler exposes the bindings editor, so a fresh modeler package could
+     * never pass validate/publish without a manual {@code /packages/{id}/bindings}
+     * call. This closes that gap: before the shape check runs, every unbound input
+     * whose name is a field key on a form this package can reach is bound
+     * (source {@code FORM_FIELD}, form field key = input name).
+     *
+     * <p>Idempotent — already bound inputs are skipped, so re-validation after a
+     * successful run creates nothing. Inputs with no matching field stay unbound
+     * and the validator still reports them, which is the authorial error the
+     * check exists to catch (a typo in the DMN input or the form field).</p>
+     */
+    private void autoBindUnboundInputsFromForms(Long packageId) {
+        PackageDescriptor descriptor = descriptor(packageId);
+
+        Set<String> bound = bindingRepository.findByPackage(packageId).stream()
+                .map(b -> b.decisionId() + "#" + b.inputName())
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<String> producedByTasks = descriptor.serviceTasks().stream()
+                .map(ServiceTaskDescriptor::resultVariable)
+                .filter(v -> v != null && !v.isBlank())
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<String> fieldKeys = reachableFormFieldKeys(packageId);
+
+        List<WfDmnInputBinding> created = new ArrayList<>();
+        for (Map.Entry<String, String> caller : referencedDecisions(descriptor).entrySet()) {
+            String decisionId = caller.getKey();
+            descriptor.decision(decisionId).ifPresent(decision ->
+                    decision.inputs().forEach(input -> {
+                                String key = decisionId + "#" + input.name();
+                                if (bound.contains(key) || producedByTasks.contains(input.name())
+                                        || !fieldKeys.contains(input.name())) {
+                                    return;
+                                }
+                                created.add(new WfDmnInputBinding(
+                                        null, packageId, decisionId, input.name(),
+                                        WfDmnInputBindingSource.FORM_FIELD, input.name(),
+                                        null, null, null));
+                                bound.add(key);
+                            }));
+        }
+
+        if (created.isEmpty()) {
+            return;
+        }
+        bindingRepository.saveAll(created);
+        log.info("Package {} auto-bound {} DMN input(s) to same-named form fields: {}",
+                packageId, created.size(),
+                created.stream().map(b -> b.decisionId() + "#" + b.inputName())
+                        .sorted()
+                        .collect(Collectors.joining(", ")));
+    }
+
+    /** decisionId -> the element id of the first task that calls it. */
+    private static Map<String, String> referencedDecisions(PackageDescriptor descriptor) {
+        Map<String, String> callers = new LinkedHashMap<>();
+        for (ServiceTaskDescriptor task : descriptor.serviceTasks()) {
+            if (task.decisionId() != null && !task.decisionId().isBlank()) {
+                callers.putIfAbsent(task.decisionId(), task.elementId());
+            }
+        }
+        return callers;
+    }
+
+    /**
+     * The field keys auto-binding may match: the union of the fields on the
+     * forms this package attaches (its own intake forms) and the fields on the
+     * forms of the services routed to it. The attached forms are the natural
+     * author intent and work before a service is bound; the routed forms keep a
+     * package that references an existing standalone form working too.
+     */
+    private Set<String> reachableFormFieldKeys(Long packageId) {
+        Set<Long> attachedIds = packageFormRepository.findByPackage(packageId).stream()
+                .map(WfPackageForm::formId)
+                .collect(Collectors.toSet());
+        Set<Long> targetIds = targetForms(packageId).stream()
+                .map(FormDefinition::id)
+                .collect(Collectors.toSet());
+        Set<String> keys = new LinkedHashSet<>();
+        for (FormDefinition form : formRepository.list()) {
+            if (attachedIds.contains(form.id()) || targetIds.contains(form.id())) {
+                keys.addAll(fieldKeysOf(form));
+            }
+        }
+        return keys;
+    }
+
+    private static List<String> fieldKeysOf(FormDefinition form) {
+        Map<String, Object> fields = form.fields();
+        if (fields != null && fields.get("properties") instanceof Map<?, ?> props) {
+            return props.keySet().stream()
+                    .map(String::valueOf)
+                    .filter(key -> !key.isBlank())
+                    .toList();
+        }
+        return List.of();
     }
 
     /**
