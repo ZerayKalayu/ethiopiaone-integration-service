@@ -219,12 +219,19 @@ public class BpmnXmlParser {
     }
 
     private Map<String, String> taskHeaders(Element e) {
-        // <extensionElements><zeebe:taskHeaders><zeebe:header key="..." value="..."/></zeebe:taskHeaders></extensionElements>
+        // Two accepted placements for <...:taskHeaders>: the Zeebe shape makes it a
+        // sibling of taskDefinition under <extensionElements>, but the modeler's moddle
+        // (TaskDefinition.taskHeaders) serialises it nested INSIDE <ethio:taskDefinition>.
+        // Read both so a modeler-authored email task keeps its emailType header at runtime.
         Element ext = firstChild(e, "extensionElements");
         if (ext == null) {
             return Map.of();
         }
         Element headers = firstChild(ext, "taskHeaders");
+        if (headers == null) {
+            Element def = firstChild(ext, "taskDefinition");
+            headers = def == null ? null : firstChild(def, "taskHeaders");
+        }
         if (headers == null) {
             return Map.of();
         }
