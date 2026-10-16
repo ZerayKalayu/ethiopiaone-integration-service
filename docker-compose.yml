@@ -128,7 +128,6 @@ services:
     image: rabbitmq:3.13-management-alpine
     container_name: ethiopia-one-rabbitmq
     restart: unless-stopped
-    profiles: ["infra"]
     hostname: rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: rabbit_user
@@ -152,7 +151,6 @@ services:
     image: redis:7-alpine
     container_name: ethiopia-one-redis
     restart: unless-stopped
-    profiles: ["infra"]
     ports:
       - "6379:6379"
     volumes:
@@ -387,6 +385,7 @@ services:
       dockerfile: Dockerfile
     container_name: swagger-ui
     restart: unless-stopped
+    profiles: ["infra"]
     environment:
       BASE_URL: /docs
       URLS: >
@@ -418,6 +417,53 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+    networks:
+      - ethiopiaone-network
+
+  # ═══════════════════════════════════════════════════════════════
+  # Edge stack (Phase B): serve the two SPAs + proxy /api via one port 80.
+  # profile-less (always on). gateway `nginx` above is profiled ["infra"]
+  # so the two never both bind port 80 in the same run.
+  # ═══════════════════════════════════════════════════════════════
+
+  serviceflow-ui:
+    build:
+      context: ../ethiopiaone-serviceflow-ui
+      dockerfile: Dockerfile
+    image: ethiopiaone/serviceflow-ui:latest
+    container_name: serviceflow-ui
+    restart: unless-stopped
+    networks:
+      - ethiopiaone-network
+
+  workflow-modeler:
+    build:
+      context: ../ethiopiaone-workflow-modeler
+      dockerfile: Dockerfile
+    image: ethiopiaone/workflow-modeler:latest
+    container_name: workflow-modeler
+    restart: unless-stopped
+    networks:
+      - ethiopiaone-network
+
+  edge-proxy:
+    build:
+      context: ./infrastructure/edge-proxy
+      dockerfile: Dockerfile
+    image: ethiopiaone/edge-proxy:latest
+    container_name: edge-proxy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - serviceflow-ui
+      - workflow-modeler
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
     networks:
       - ethiopiaone-network
 
