@@ -1,6 +1,6 @@
 # EthiopiaOne Backend — AGENTS.md (pointer)
 
-This is the **Spring Boot + Camunda 8** integration service (`E:\projects\ethiopiaone-integration-service`).
+This is the **Spring Boot + Camunda 8** integration service (`E:\projects\malam-workflow-engine\ethiopiaone-integration-service`).
 
 ## CRITICAL: read the master session log
 **IMMEDIATELY, at the start of every session, read the canonical session notes with the Read tool:**
@@ -12,8 +12,8 @@ That master file contains ALL session history, architecture, config values, seed
 - Build (host): `.\mvnw.cmd clean package -DskipTests`
 - Deploy: `docker compose up -d --build eth1-integration-service` (uses `Dockerfile.local`; do NOT `docker compose build` the multi-stage Dockerfile — Maven resolution fails in-image)
 - Verify: `GET http://localhost:8084/actuator/health` (DOWN expected for rabbit/redis — stopped to save RAM; `db`/`mail` must be UP); app on 8084
-- Frontend gating: `E:\projects\ethiopiaone-serviceflow\ethiopiaone-serviceflow-ui` (Angular 21)
-- Modeler: `E:\projects\ethiopiaone-workflow-modeler` (Angular 17, port 4300)
+- Frontend gating: `E:\projects\malam-workflow-engine\ethiopiaone-serviceflow-ui` (Angular 21)
+- Modeler: `E:\projects\malam-workflow-engine\ethiopiaone-workflow-modeler` (Angular 17, port 4300)
 
 ## Platform Rules
 
@@ -205,11 +205,11 @@ same data, different element, which `BpmnXmlParser.java:150` reads.)
   pasted.
 
 ### Files read for this step
-- `E:\projects\ethiopiaone-integration-service\AGENTS.md` (target)
+- `E:\projects\malam-workflow-engine\ethiopiaone-integration-service\AGENTS.md` (target)
 - `E:\projects\AGENTS.md` (master session log, per the CRITICAL pointer)
-- `E:\projects\ethiopiaone-integration-service\src\main\resources\application.yaml`
-- `E:\projects\ethiopiaone-integration-service\src\main\resources\application-docker.yml`
-- `E:\projects\ethiopiaone-integration-service\src\main\resources\custom-passport-process-new.bpmn`
+- `E:\projects\malam-workflow-engine\ethiopiaone-integration-service\src\main\resources\application.yaml`
+- `E:\projects\malam-workflow-engine\ethiopiaone-integration-service\src\main\resources\application-docker.yml`
+- `E:\projects\malam-workflow-engine\ethiopiaone-integration-service\src\main\resources\custom-passport-process-new.bpmn`
 - `…\application\service\workflow\WorkflowProperties.java`
 - `…\application\service\workflow\DefinitionSyncProperties.java`
 - `…\application\service\workflow\WorkflowAutoDeployRunner.java`
@@ -231,7 +231,7 @@ same data, different element, which `BpmnXmlParser.java:150` reads.)
   referencing `WorkflowProperties` / `DefinitionSyncProperties`.
 
 ## Changed files
-- `E:\projects\ethiopiaone-integration-service\AGENTS.md` (only file edited)
+- `E:\projects\malam-workflow-engine\ethiopiaone-integration-service\AGENTS.md` (only file edited)
 
 ## Hardcoding Audit — addendum
 
@@ -289,13 +289,13 @@ The three `process-definitions[].type-form-schemas` blocks for passport types ap
 **Differences:** Copies 1 and 2 are byte-identical (6 fields incl. `maritalStatus`). Copy 3 omits `maritalStatus` (5 fields). This contradicts the earlier audit claim of "three verbatim-duplicate passport blocks" — they are near-identical but Copy 3 is missing the `maritalStatus` field in the `NEW` block. All three copies share the identical `RENEWAL`, `LOST`, `DAMAGED`, `EMERGENCY`, `DIPLOMATIC` sub-blocks (those are byte-identical across all three).
 
 ### Files read for this addendum
-- `E:\projects\ethiopiaone-integration-service\src\main\java\com\ethiopiaone\integration\customwf\domain\decision\DecisionEvaluator.java`
-- `E:\projects\ethiopiaone-integration-service\src\main\java\com\ethiopiaone\integration\customwf\infrastructure\engine\handler\CustomDecisionEvalHandler.java`
-- `E:\projects\ethiopiaone-integration-service\src\main\java\com\ethiopiaone\integration\customwf\infrastructure\engine\parser\BpmnXmlParser.java`
-- `E:\projects\ethiopiaone-integration-service\src\main\resources\business-registration.bpmn`
-- `E:\projects\ethiopiaone-integration-service\src\main\java\com\ethiopiaone\integration\customwf\application\service\DmnDecisionEvaluator.java`
-- `E:\projects\ethiopiaone-integration-service\src\main\resources\application.yaml` (lines 190–490 for the three passport blocks)
-- `E:\projects\ethiopiaone-integration-service\AGENTS.md` (target, to append)
+- `E:\projects\malam-workflow-engine\ethiopiaone-integration-service\src\main\java\com\ethiopiaone\integration\customwf\domain\decision\DecisionEvaluator.java`
+- `E:\projects\malam-workflow-engine\ethiopiaone-integration-service\src\main\java\com\ethiopiaone\integration\customwf\infrastructure\engine\handler\CustomDecisionEvalHandler.java`
+- `E:\projects\malam-workflow-engine\ethiopiaone-integration-service\src\main\java\com\ethiopiaone\integration\customwf\infrastructure\engine\parser\BpmnXmlParser.java`
+- `E:\projects\malam-workflow-engine\ethiopiaone-integration-service\src\main\resources\business-registration.bpmn`
+- `E:\projects\malam-workflow-engine\ethiopiaone-integration-service\src\main\java\com\ethiopiaone\integration\customwf\application\service\DmnDecisionEvaluator.java`
+- `E:\projects\malam-workflow-engine\ethiopiaone-integration-service\src\main\resources\application.yaml` (lines 190–490 for the three passport blocks)
+- `E:\projects\malam-workflow-engine\ethiopiaone-integration-service\AGENTS.md` (target, to append)
 
 ---
 
