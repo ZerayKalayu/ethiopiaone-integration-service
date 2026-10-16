@@ -4,7 +4,10 @@ import com.ethiopiaone.integration.customwf.domain.enums.WfPackageStatus;
 import com.ethiopiaone.integration.customwf.infrastructure.persistence.entity.WfPackageJpaEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 public interface WfPackageJpaRepository extends JpaRepository<WfPackageJpaEntity, Long> {
 
@@ -19,4 +22,14 @@ public interface WfPackageJpaRepository extends JpaRepository<WfPackageJpaEntity
 
     /** One exact version; the (key, version) pair is unique. */
     Optional<WfPackageJpaEntity> findByPackageKeyAndVersion(String packageKey, Integer version);
+
+    /**
+     * The non-RETIRED package for a service (V47). The partial unique index
+     * {@code uq_wf_package_service_active} holds at most one, so the newest by
+     * version is the only row; {@code top} keeps a bad-state row from raising.
+     */
+    Optional<WfPackageJpaEntity> findTopByServiceCatalogIdAndStatusInOrderByVersionDesc(
+            UUID serviceCatalogId, Collection<WfPackageStatus> statuses);
+
+    List<WfPackageJpaEntity> findByStatusIn(Collection<WfPackageStatus> statuses);
 }

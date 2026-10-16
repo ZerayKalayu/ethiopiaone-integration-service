@@ -16,11 +16,16 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 /**
  * {@code wf_package} (V40). The GIN/unique indexes and the status CHECK live in
  * the migration; only the plain columns are mapped here. The status is stored as
  * a VARCHAR, per Platform Rule 8 (no Postgres enum type).
+ *
+ * <p>V47 adds {@code service_catalog_id} (the one routed service) and
+ * {@code lock_version} (the optimistic-lock counter); both are plain columns
+ * here, and their FK / partial-unique constraints live in the migration.</p>
  */
 @Entity
 @Table(name = "wf_package")
@@ -52,6 +57,9 @@ public class WfPackageJpaEntity {
     @Column(name = "definition_id", nullable = false)
     private Long definitionId;
 
+    @Column(name = "service_catalog_id")
+    private UUID serviceCatalogId;
+
     @Column(name = "published_at")
     private LocalDateTime publishedAt;
 
@@ -60,4 +68,7 @@ public class WfPackageJpaEntity {
 
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
+
+    @Column(name = "lock_version", nullable = false)
+    private long lockVersion;
 }

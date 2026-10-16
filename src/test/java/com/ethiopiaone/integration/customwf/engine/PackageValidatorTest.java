@@ -47,6 +47,7 @@ class PackageValidatorTest {
     private static final String PASSPORT_BPMN = "custom-passport-process-with-dmn.bpmn";
     private static final String SERVICE_FEE_DMN = "Passport_Service_Fee.dmn";
     private static final String DECISION = "Decision_ServiceFee";
+    private static final String DECISION_ELIGIBILITY = "Decision_Eligibility";
     private static final String FEEDBACK_TOPIC = "send-feedback-that-nothing-handles";
 
     private static final PackageDescriptorParser PARSER =
@@ -352,6 +353,56 @@ class PackageValidatorTest {
         assertThat(report.errors()).isEmpty();
     }
 
+    // ------------------------------------------------------------------ ERROR 7
+
+    @Test
+    void aDecisionThatCanRejectButTheProcessBranchesOnlyOnApprovalIsAnError() {
+        PackageDescriptor descriptor = eligibilityFixture("=result = \"approved\"");
+
+        ValidationReport report = new PackageValidator(productionHandlers())
+                .validate(descriptor, new PackageValidationInputs(
+                        Set.of(DECISION_ELIGIBILITY), List.of(), List.of(), List.of(), Set.of()));
+
+        assertThat(report.errors())
+                .filteredOn(f -> f.code().equals(PackageValidator.DECISION_OUTCOME_UNREACHABLE))
+                .singleElement()
+                .satisfies(f -> {
+                    assertThat(f.subject()).isEqualTo(DECISION_ELIGIBILITY);
+                    assertThat(f.message())
+                            .contains(DECISION_ELIGIBILITY)
+                            .contains("Task_Eligibility")
+                            .contains("rejection");
+                });
+    }
+
+    @Test
+    void aProcessThatBranchesOnBothDecisionOutcomesIsAccepted() {
+        PackageDescriptor descriptor = eligibilityFixture(
+                "=result = \"approved\"", "=result = \"rejected\"");
+
+        ValidationReport report = new PackageValidator(productionHandlers())
+                .validate(descriptor, new PackageValidationInputs(
+                        Set.of(DECISION_ELIGIBILITY), List.of(), List.of(), List.of(), Set.of()));
+
+        assertThat(report.errors())
+                .noneMatch(f -> f.code().equals(PackageValidator.DECISION_OUTCOME_UNREACHABLE));
+    }
+
+    @Test
+    void aDecisionThatOnlyEverApprovesNeedsNoRejectionBranch() {
+        // The table can only say "approved", so a process that only branches on
+        // approval is not missing anything: check 7 only fires on a decision that
+        // declares both vocabularies.
+        PackageDescriptor descriptor = eligibleOnlyDecisionFixture();
+
+        ValidationReport report = new PackageValidator(productionHandlers())
+                .validate(descriptor, new PackageValidationInputs(
+                        Set.of(DECISION_ELIGIBILITY), List.of(), List.of(), List.of(), Set.of()));
+
+        assertThat(report.errors())
+                .noneMatch(f -> f.code().equals(PackageValidator.DECISION_OUTCOME_UNREACHABLE));
+    }
+
     // ----------------------------------------------------------------- fixtures
 
     private static PackageDescriptor passport() {
@@ -469,6 +520,96 @@ class PackageValidatorTest {
                   </bpmn:process>
                 </bpmn:definitions>
                 """, List.of());
+    }
+
+    /**
+     * A process whose only branch out of the decision's gateway is the given
+     * condition(s), against a decision that can answer both {@code "approved"}
+     * and {@code "rejected"} — the shape check 7 exists to catch.
+     */
+    private static PackageDescriptor eligibilityFixture(String... approvedAndRejectedConditions) {
+        return PARSER.parse("eligibility.bpmn",
+                eligibilityBpmn(approvedAndRejectedConditions), List.of(eligibilityDmn(true)));
+    }
+
+    /** The same process, but against a decision table that can only approve. */
+    private static PackageDescriptor eligibleOnlyDecisionFixture() {
+        return PARSER.parse("eligibility.bpmn",
+                eligibilityBpmn("=result = \"approved\""), List.of(eligibilityDmn(false)));
+    }
+
+    private static String eligibilityBpmn(String... conditionExpressions) {
+        StringBuilder gatewayFlows = new StringBuilder();
+        for (int i = 0; i < conditionExpressions.length; i++) {
+            gatewayFlows.append("""
+                        <bpmn:sequenceFlow id="Flow_Branch_%d" name="branch-%d" sourceRef="Gateway"
+                                           targetRef="End">
+                          <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">%s</bpmn:conditionExpression>
+                        </bpmn:sequenceFlow>
+                    """.formatted(i, i, conditionExpressions[i]));
+        }
+        return """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                                  xmlns:zeebe="http://camunda.org/schema/zeebe/1.0"
+                                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                                  id="Defs_Eligibility" targetNamespace="http://bpmn.io/schema/bpmn">
+                  <bpmn:process id="eligibility" isExecutable="true">
+                    <bpmn:startEvent id="Start" />
+                    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start" targetRef="Task_Eligibility" />
+                    <bpmn:businessRuleTask id="Task_Eligibility" name="Check Eligibility">
+                      <bpmn:extensionElements>
+                        <zeebe:calledDecision decisionId="%s" resultVariable="result" />
+                      </bpmn:extensionElements>
+                    </bpmn:businessRuleTask>
+                    <bpmn:sequenceFlow id="Flow_2" sourceRef="Task_Eligibility" targetRef="Gateway" />
+                    <bpmn:exclusiveGateway id="Gateway" />
+                %s    <bpmn:endEvent id="End" />
+                  </bpmn:process>
+                </bpmn:definitions>
+                """.formatted(DECISION_ELIGIBILITY, gatewayFlows);
+    }
+
+    /**
+     * A decision table returning {@code "approved"}, and — when {@code withRejection}
+     * — a second rule returning {@code "rejected"}. The rules key off the input so
+     * the two outcomes live in separate rules rather than one don't-care row.
+     */
+    private static String eligibilityDmn(boolean withRejection) {
+        String rejectionRule = withRejection ? """
+                      <rule id="Rule_Rejected">
+                        <inputEntry id="In_Rejected"><text>"RENEWAL"</text></inputEntry>
+                        <outputEntry id="Out_Rejected"><text>"rejected"</text></outputEntry>
+                      </rule>
+                """ : "";
+        return """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/"
+                             id="Defs_Eligibility" name="Eligibility"
+                             namespace="http://example/dmn/eligibility">
+                  <inputData id="InputData_ApplicationType" name="Application Type">
+                    <variable id="Var_ApplicationType" name="applicationType" typeRef="string"/>
+                  </inputData>
+                  <decision id="%s" name="Determine Eligibility">
+                    <variable id="Var_Result" name="result" typeRef="string"/>
+                    <informationRequirement id="InfoReq_AppType">
+                      <requiredInput href="#InputData_ApplicationType"/>
+                    </informationRequirement>
+                    <decisionTable id="DecisionTable_Eligibility" hitPolicy="UNIQUE">
+                      <input id="Input_ApplicationType" label="Application Type">
+                        <inputExpression id="InputExpr_AppType" typeRef="string">
+                          <text>applicationType</text>
+                        </inputExpression>
+                      </input>
+                      <output id="Output_Result" label="Result" name="result" typeRef="string"/>
+                      <rule id="Rule_Approved">
+                        <inputEntry id="In_Approved"><text>"NEW PASSPORT"</text></inputEntry>
+                        <outputEntry id="Out_Approved"><text>"approved"</text></outputEntry>
+                      </rule>
+                %s    </decisionTable>
+                  </decision>
+                </definitions>
+                """.formatted(DECISION_ELIGIBILITY, rejectionRule);
     }
 
     /**

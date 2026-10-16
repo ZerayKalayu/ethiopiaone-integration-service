@@ -103,6 +103,7 @@ public class PackageDescriptorParser {
                 sortedByElementId(userTasks, UserTaskDescriptor::elementId),
                 sortedByElementId(serviceTasks, ServiceTaskDescriptor::elementId),
                 conditionVariables(model),
+                conditionLiterals(model),
                 decisions(dmnXmls));
     }
 
@@ -146,6 +147,31 @@ public class PackageDescriptorParser {
             collectIdentifiers(flow.condition(), names);
         }
         return List.copyOf(names);
+    }
+
+    /**
+     * Every quoted string literal a sequence-flow condition compares against,
+     * de-duplicated and sorted. This is the outcome vocabulary the process
+     * branches on: {@code =decision = "approved"} contributes {@code approved}.
+     * It is the opposite projection of {@link #conditionVariables}, which drops
+     * exactly these literals so a variable name is never confused with a value.
+     */
+    private static List<String> conditionLiterals(CustomWfProcessModel model) {
+        Set<String> literals = new TreeSet<>();
+        for (CustomWfSequenceFlow flow : model.flows().values()) {
+            String condition = flow.condition();
+            if (condition == null || condition.isBlank()) {
+                continue;
+            }
+            Matcher matcher = QUOTED_LITERAL.matcher(condition);
+            while (matcher.find()) {
+                String value = unquote(matcher.group());
+                if (!value.isEmpty()) {
+                    literals.add(value);
+                }
+            }
+        }
+        return List.copyOf(literals);
     }
 
     private static void collectIdentifiers(String condition, Set<String> into) {
@@ -197,7 +223,27 @@ public class PackageDescriptorParser {
                 graph.id(),
                 table.hitPolicy(),
                 List.copyOf(inputs),
-                List.copyOf(outputs));
+                List.copyOf(outputs),
+                outputLiterals(table));
+    }
+
+    /**
+     * The distinct values the decision table can return, from the rules' output
+     * entries (each the decision's result value, e.g. {@code "approved"} /
+     * {@code "rejected"}). Used to check that a process which can be told
+     * "approved" can also be told "rejected", and vice versa.
+     */
+    private static List<String> outputLiterals(DmnDecisionTable table) {
+        Set<String> values = new LinkedHashSet<>();
+        for (DmnRule rule : table.rules()) {
+            for (String entry : rule.outputEntries()) {
+                if (entry == null || entry.isBlank()) {
+                    continue;
+                }
+                values.add(unquote(entry));
+            }
+        }
+        return List.copyOf(values);
     }
 
     /**
@@ -256,17 +302,24 @@ public class PackageDescriptorParser {
                                         String resultVariable) {
     }
 
-    /** One decision, as declared by one of the package's DMN documents. */
+    /**
+     * One decision, as declared by one of the package's DMN documents.
+     *
+     * @param outputLiterals the distinct result values its rules can return
+     *                       (e.g. {@code approved}, {@code rejected})
+     */
     public record DecisionDescriptor(String decisionId,
                                      String name,
                                      String dmnId,
                                      DmnHitPolicy hitPolicy,
                                      List<DecisionInputDescriptor> inputs,
-                                     List<DecisionOutputDescriptor> outputs) {
+                                     List<DecisionOutputDescriptor> outputs,
+                                     List<String> outputLiterals) {
 
         public DecisionDescriptor {
             inputs = inputs == null ? List.of() : List.copyOf(inputs);
             outputs = outputs == null ? List.of() : List.copyOf(outputs);
+            outputLiterals = outputLiterals == null ? List.of() : List.copyOf(outputLiterals);
         }
 
         public Optional<DecisionInputDescriptor> input(String name) {
@@ -295,19 +348,28 @@ public class PackageDescriptorParser {
     public record DecisionOutputDescriptor(String name, String typeRef) {
     }
 
-    /** The whole package: its process, its human tasks, and the decisions it calls. */
+    /**
+     * The whole package: its process, its human tasks, and the decisions it calls.
+     *
+     * @param conditionLiterals the quoted outcome values the process's gateway
+     *                          conditions compare against (e.g. {@code approved},
+     *                          {@code rejected}); the vocabulary the process can
+     *                          actually branch to
+     */
     public record PackageDescriptor(String definitionKey,
                                     String processId,
                                     String processName,
                                     List<UserTaskDescriptor> userTasks,
                                     List<ServiceTaskDescriptor> serviceTasks,
                                     List<String> conditionVariables,
+                                    List<String> conditionLiterals,
                                     List<DecisionDescriptor> decisions) {
 
         public PackageDescriptor {
             userTasks = userTasks == null ? List.of() : List.copyOf(userTasks);
             serviceTasks = serviceTasks == null ? List.of() : List.copyOf(serviceTasks);
             conditionVariables = conditionVariables == null ? List.of() : List.copyOf(conditionVariables);
+            conditionLiterals = conditionLiterals == null ? List.of() : List.copyOf(conditionLiterals);
             decisions = decisions == null ? List.of() : List.copyOf(decisions);
         }
 

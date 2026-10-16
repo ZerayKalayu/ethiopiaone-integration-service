@@ -15,8 +15,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.ethiopiaone.integration.application.port.out.CitizenApplicationRepository;
+import com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceRepository;
+import com.ethiopiaone.integration.customwf.domain.enums.CustomWfInstanceStatus;
+import com.ethiopiaone.integration.customwf.domain.model.CustomWfInstance;
 
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -43,6 +47,7 @@ public class CustomWorkflowDomainAdvancementService {
     private final WorkflowTransitionService transitionService;
     private final CitizenApplicationService citizenApplicationService;
     private final CitizenApplicationRepository citizenApplicationRepository;
+    private final CustomWfInstanceRepository customWfInstanceRepository;
     private final TaskNoteService taskNoteService;
     private final TaskNotificationService taskNotificationService;
 
@@ -72,6 +77,24 @@ public class CustomWorkflowDomainAdvancementService {
         if ("Citizen_Resubmit".equals(elementId)) {
             handleResubmission(applicationNumber, actor, comment, variables);
             return;
+        }
+
+        // Terminal-outcome bridge. The custom engine only records that an
+        // instance reached COMPLETED, not *which* end event fired, so the
+        // approved/rejected outcome is read from the instance's final variables
+        // (the DMN result variable `decision`, or the gateway variables
+        // `approved`/`docValid`). This must run before the element/role
+        // inference below, which cannot see the DMN output and would otherwise
+        // leave the application stuck at UNDER_REVIEW while the engine is done.
+        CitizenApplication currentApp = citizenApplicationRepository
+                .findByApplicationNumber(applicationNumber)
+                .orElse(null);
+        if (currentApp != null) {
+            Optional<WorkflowAction> terminalAction = resolveTerminalAction(currentApp);
+            if (terminalAction.isPresent()) {
+                handleTerminalOutcome(applicationNumber, terminalAction.get(), actor, comment);
+                return;
+            }
         }
 
         Optional<WorkflowAction> actionOpt = workflowProperties.resolveAction(elementId, variables);
@@ -232,6 +255,120 @@ public class CustomWorkflowDomainAdvancementService {
         );
         citizenApplicationRepository.save(app);
         log.info("Application {} terminally rejected by {}", applicationNumber, actor);
+    }
+
+    // ---------- Terminal outcome (engine reached a terminal end event) ----------
+
+    /**
+     * Resolves the terminal outcome of a completed custom-engine instance.
+     * Returns {@link WorkflowAction#APPROVE}/{@link WorkflowAction#REJECT} when
+     * the instance is COMPLETED and its final variables carry a determinable
+     * outcome, otherwise empty so the caller falls back to the legacy
+     * element/role inference (unchanged behaviour).
+     *
+     * <p>Only a COMPLETED instance is considered: a still-active instance (the
+     * task merely moved the token to the next user task) must not be
+     * terminalised. No value is guessed - a completed instance whose variables
+     * carry none of the known outcome keys returns empty.</p>
+     */
+    private Optional<WorkflowAction> resolveTerminalAction(CitizenApplication app) {
+        String instanceKey = app.getCustomInstanceKey();
+        if (instanceKey == null || instanceKey.isBlank()) {
+            return Optional.empty();
+        }
+        CustomWfInstance instance = customWfInstanceRepository
+                .findByInstanceKey(instanceKey)
+                .orElse(null);
+        if (instance == null || instance.status() != CustomWfInstanceStatus.COMPLETED) {
+            return Optional.empty();
+        }
+        Map<String, Object> vars = instance.variables();
+
+        Object decision = vars.get("decision");
+        if (decision instanceof String s && !s.isBlank()) {
+            switch (s.trim().toUpperCase(Locale.ROOT)) {
+                case "APPROVED", "APPROVE" -> {
+                    return Optional.of(WorkflowAction.APPROVE);
+                }
+                case "REJECTED", "REJECT" -> {
+                    return Optional.of(WorkflowAction.REJECT);
+                }
+                default -> {
+                    // fall through to the boolean outcome keys
+                }
+            }
+        }
+        Optional<Boolean> approved = resolveBooleanVar(vars, "approved");
+        if (approved.isPresent()) {
+            return Optional.of(approved.get() ? WorkflowAction.APPROVE : WorkflowAction.REJECT);
+        }
+        Optional<Boolean> docValid = resolveBooleanVar(vars, "docValid");
+        if (docValid.isPresent()) {
+            return Optional.of(docValid.get() ? WorkflowAction.APPROVE : WorkflowAction.REJECT);
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Applies a terminal APPROVE/REJECT to the citizen application, recording
+     * status history via {@link CitizenApplicationService#changeStatus} so the
+     * outcome is auditable. A duplicate state is treated as already-applied,
+     * not an error.
+     */
+    private void handleTerminalOutcome(
+            String applicationNumber,
+            WorkflowAction action,
+            String actor,
+            String comment
+    ) {
+        CitizenApplication app = citizenApplicationRepository
+                .findByApplicationNumber(applicationNumber)
+                .orElse(null);
+        if (app == null) {
+            log.warn("Custom domain bridge: application {} not found; cannot apply terminal outcome",
+                    applicationNumber);
+            return;
+        }
+
+        boolean approve = action == WorkflowAction.APPROVE;
+        ApplicationStatus status = approve ? ApplicationStatus.APPROVED : ApplicationStatus.REJECTED;
+        WorkflowStep step = approve ? WorkflowStep.ISSUANCE : WorkflowStep.SUPERVISOR_REVIEW;
+        WorkflowOutcome outcome = approve ? WorkflowOutcome.APPROVED : WorkflowOutcome.REJECTED;
+
+        try {
+            citizenApplicationService.changeStatus(
+                    app.getId(),
+                    status,
+                    step,
+                    outcome,
+                    actor,
+                    app.getAssignedAgency(),
+                    app.getAssignedRole(),
+                    app.getAssignedOfficer(),
+                    comment != null && !comment.isBlank()
+                            ? comment
+                            : (approve ? "Application approved" : "Application rejected")
+            );
+            log.info("Custom engine terminal outcome for application {}: {} (instance COMPLETED)",
+                    applicationNumber, status);
+        } catch (DuplicateWorkflowStateException ex) {
+            log.info("Custom engine terminal outcome for application {} already applied ({}); no change",
+                    applicationNumber, status);
+        }
+    }
+
+    private Optional<Boolean> resolveBooleanVar(Map<String, Object> variables, String key) {
+        if (variables == null) {
+            return Optional.empty();
+        }
+        Object val = variables.get(key);
+        if (val instanceof Boolean b) {
+            return Optional.of(b);
+        }
+        if (val instanceof String s && !s.isBlank()) {
+            return Optional.of(Boolean.parseBoolean(s));
+        }
+        return Optional.empty();
     }
 
     // ---------- Citizen resubmission ----------

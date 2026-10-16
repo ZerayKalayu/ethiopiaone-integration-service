@@ -4,6 +4,7 @@ import com.ethiopiaone.integration.customwf.domain.model.WfPackage;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Persistence port for workflow packages (the versioned BPMN+DMN bundle a
@@ -36,6 +37,21 @@ public interface WfPackageRepository {
 
     /** One exact version of a package key; the (key, version) pair is unique. */
     Optional<WfPackage> findByKeyAndVersion(String packageKey, Integer version);
+
+    /**
+     * The newest non-RETIRED (DRAFT or PUBLISHED) package bound to a catalog
+     * service, if any (V47). Empty while the service has no workflow or its only
+     * workflow has been retired.
+     *
+     * <p>Since V48 a service may hold <em>one</em> DRAFT <em>and</em> one
+     * PUBLISHED row at once (the next version is authored alongside the live
+     * one); this returns whichever has the higher business version, which is
+     * the in-progress draft when there is one.</p>
+     */
+    Optional<WfPackage> findActiveByServiceCatalogId(UUID serviceCatalogId);
+
+    /** Every DRAFT or PUBLISHED package — the services that already have a workflow. */
+    List<WfPackage> listActive();
 
     List<WfPackage> list();
 }

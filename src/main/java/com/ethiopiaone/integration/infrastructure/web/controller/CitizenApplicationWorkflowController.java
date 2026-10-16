@@ -19,6 +19,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -66,23 +68,25 @@ public class CitizenApplicationWorkflowController {
         List<CitizenApplicationStatusHistory> historyEntities =
                 historyRepository.findByApplicationNumber(applicationNumber);
 
-        List<Map<String, Object>> history = historyEntities.stream()
-                .map(h -> {
-                    int idx = historyEntities.indexOf(h);
-                    ApplicationStatus fromStatus = idx > 0
-                            ? historyEntities.get(idx - 1).getApplicationStatus()
-                            : null;
-                    return Map.<String, Object>of(
-                            "fromStatus", fromStatus != null ? fromStatus.name() : null,
-                            "toStatus", h.getApplicationStatus() != null ? h.getApplicationStatus().name() : null,
-                            "step", h.getWorkflowStep() != null ? h.getWorkflowStep().name() : null,
-                            "outcome", h.getWorkflowOutcome() != null ? h.getWorkflowOutcome().name() : null,
-                            "comment", h.getRemarks() != null ? h.getRemarks() : "",
-                            "changedBy", h.getChangedBy() != null ? h.getChangedBy() : "system",
-                            "changedAt", h.getStatusDateTime() != null ? h.getStatusDateTime().toString() : ""
-                    );
-                })
-                .toList();
+        // LinkedHashMap, not Map.of: Map.of rejects null values and the first
+        // entry legitimately has no fromStatus (and legacy rows can carry a
+        // null step/outcome/changedBy), so Map.of would NPE on real data.
+        List<Map<String, Object>> history = new ArrayList<>();
+        for (int idx = 0; idx < historyEntities.size(); idx++) {
+            CitizenApplicationStatusHistory h = historyEntities.get(idx);
+            ApplicationStatus fromStatus = idx > 0
+                    ? historyEntities.get(idx - 1).getApplicationStatus()
+                    : null;
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("fromStatus", fromStatus != null ? fromStatus.name() : null);
+            entry.put("toStatus", h.getApplicationStatus() != null ? h.getApplicationStatus().name() : null);
+            entry.put("step", h.getWorkflowStep() != null ? h.getWorkflowStep().name() : null);
+            entry.put("outcome", h.getWorkflowOutcome() != null ? h.getWorkflowOutcome().name() : null);
+            entry.put("comment", h.getRemarks() != null ? h.getRemarks() : "");
+            entry.put("changedBy", h.getChangedBy() != null ? h.getChangedBy() : "system");
+            entry.put("changedAt", h.getStatusDateTime() != null ? h.getStatusDateTime().toString() : "");
+            history.add(entry);
+        }
 
         String updatedAt = !historyEntities.isEmpty()
                 ? historyEntities.get(historyEntities.size() - 1).getStatusDateTime() != null
@@ -113,9 +117,9 @@ public class CitizenApplicationWorkflowController {
 
         return ResponseEntity.ok(Map.<String, Object>of(
                 "applicationId", application.getApplicationId() != null ? application.getApplicationId().toString() : "",
-                "referenceNumber", application.getApplicationNumber(),
+                "referenceNumber", application.getApplicationNumber() != null ? application.getApplicationNumber() : "",
                 "serviceName", application.getServiceName() != null ? application.getServiceName() : "",
-                "currentStatus", application.getApplicationStatus().name(),
+                "currentStatus", application.getApplicationStatus() != null ? application.getApplicationStatus().name() : "",
                 "currentStep", application.getCurrentWorkflowStep() != null ? application.getCurrentWorkflowStep().name() : "",
                 "stepOutcome", application.getCurrentWorkflowOutcome() != null ? application.getCurrentWorkflowOutcome().name() : "",
                 "allowedTransitions", allowedTransitions,

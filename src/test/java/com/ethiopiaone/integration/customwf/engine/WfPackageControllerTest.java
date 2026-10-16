@@ -425,7 +425,127 @@ class WfPackageControllerTest {
                         .value(org.hamcrest.Matchers.containsString("Package not found")));
     }
 
+    // ------------------------------------------- V47 service binding + draft save
+
+    @Test
+    void creatingAWorkflowBoundToAServiceRecordsTheServiceIdAndAZeroLock() throws Exception {
+        mvc.perform(multipart("/api/v1/packages")
+                        .file(new MockMultipartFile("bpmn", "passport.bpmn",
+                                MediaType.APPLICATION_XML_VALUE, resource(PASSPORT_BPMN).getBytes(StandardCharsets.UTF_8)))
+                        .file(new MockMultipartFile("dmn", "fee.dmn",
+                                MediaType.APPLICATION_XML_VALUE, resource(SERVICE_FEE_DMN).getBytes(StandardCharsets.UTF_8)))
+                        .param("packageKey", PACKAGE_KEY)
+                        .param("serviceCatalogId", WfPackageServiceTest.PASSPORT_SERVICE_ID))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.serviceCatalogId").value(WfPackageServiceTest.PASSPORT_SERVICE_ID))
+                .andExpect(jsonPath("$.lockVersion").value(0));
+    }
+
+    @Test
+    void aSecondWorkflowForAServiceThatAlreadyHasOneIsFourHundredNamingTheIncumbent() throws Exception {
+        createBoundDraft();
+
+        mvc.perform(multipart("/api/v1/packages")
+                        .file(new MockMultipartFile("bpmn", "passport.bpmn",
+                                MediaType.APPLICATION_XML_VALUE, resource(PASSPORT_BPMN).getBytes(StandardCharsets.UTF_8)))
+                        .file(new MockMultipartFile("dmn", "fee.dmn",
+                                MediaType.APPLICATION_XML_VALUE, resource(SERVICE_FEE_DMN).getBytes(StandardCharsets.UTF_8)))
+                        .param("packageKey", PACKAGE_KEY)
+                        .param("serviceCatalogId", WfPackageServiceTest.PASSPORT_SERVICE_ID))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error")
+                        .value(org.hamcrest.Matchers.containsString("already has an active workflow")));
+    }
+
+    @Test
+    void activeServicesListsAServiceThatOwnsALiveWorkflow() throws Exception {
+        long id = createBoundDraft();
+
+        mvc.perform(get("/api/v1/packages/active-services"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].serviceId").value(WfPackageServiceTest.PASSPORT_SERVICE_ID))
+                .andExpect(jsonPath("$[0].packageId").value(id))
+                .andExpect(jsonPath("$[0].status").value("DRAFT"));
+    }
+
+    @Test
+    void activeServicesOmitsPackagesWithNoServiceBound() throws Exception {
+        createDraft();
+
+        mvc.perform(get("/api/v1/packages/active-services"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
+    void savingADraftInPlaceBumpsTheLockVersionAndKeepsTheService() throws Exception {
+        long id = createBoundDraft();
+
+        mvc.perform(saveDraft(id, 0))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.status").value("DRAFT"))
+                .andExpect(jsonPath("$.serviceCatalogId").value(WfPackageServiceTest.PASSPORT_SERVICE_ID))
+                .andExpect(jsonPath("$.lockVersion").value(1));
+
+        assertThat(packages.findById(id).orElseThrow().lockVersion()).isEqualTo(1L);
+    }
+
+    @Test
+    void savingWithAStaleLockVersionIsFourOhNineAndLeavesTheDraftAlone() throws Exception {
+        long id = createBoundDraft();
+        mvc.perform(saveDraft(id, 0)).andExpect(status().isOk());
+
+        // The editor still holds lock 0; the stored row is now at 1.
+        mvc.perform(saveDraft(id, 0))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.packageId").value(id))
+                .andExpect(jsonPath("$.expectedLockVersion").value(0))
+                .andExpect(jsonPath("$.actualLockVersion").value(1));
+
+        assertThat(packages.findById(id).orElseThrow().lockVersion())
+                .as("a refused save does not advance the lock")
+                .isEqualTo(1L);
+    }
+
+    @Test
+    void gettingAPackageByIdReturnsItsMetadata() throws Exception {
+        long id = createBoundDraft();
+
+        mvc.perform(get("/api/v1/packages/{id}", id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.packageKey").value(PACKAGE_KEY))
+                .andExpect(jsonPath("$.serviceCatalogId").value(WfPackageServiceTest.PASSPORT_SERVICE_ID));
+    }
+
     // ----------------------------------------------------------------- helpers
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder saveDraft(
+            long id, long expectedLockVersion) throws IOException {
+        return multipart("/api/v1/packages/{id}", id)
+                .file(new MockMultipartFile("bpmn", "passport.bpmn",
+                        MediaType.APPLICATION_XML_VALUE, resource(PASSPORT_BPMN).getBytes(StandardCharsets.UTF_8)))
+                .param("name", "Passport Application")
+                .param("expectedLockVersion", Long.toString(expectedLockVersion))
+                .with(request -> {
+                    request.setMethod("PUT");
+                    return request;
+                });
+    }
+
+    private long createBoundDraft() throws Exception {
+        String body = mvc.perform(multipart("/api/v1/packages")
+                        .file(new MockMultipartFile("bpmn", "passport.bpmn",
+                                MediaType.APPLICATION_XML_VALUE, resource(PASSPORT_BPMN).getBytes(StandardCharsets.UTF_8)))
+                        .file(new MockMultipartFile("dmn", "fee.dmn",
+                                MediaType.APPLICATION_XML_VALUE, resource(SERVICE_FEE_DMN).getBytes(StandardCharsets.UTF_8)))
+                        .param("packageKey", PACKAGE_KEY)
+                        .param("serviceCatalogId", WfPackageServiceTest.PASSPORT_SERVICE_ID))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return json.readTree(body).get("id").asLong();
+    }
 
     /** Form-attached draft, fully DMN-bound, published — the state the bind prompt appears in. */
     private long publishPackageWithForm() throws Exception {

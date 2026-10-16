@@ -10,6 +10,7 @@ import com.ethiopiaone.integration.customwf.application.port.out.WfPackageFormRe
 import com.ethiopiaone.integration.customwf.application.port.out.WfPackageRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.WfTaskRoleOverrideRepository;
 import com.ethiopiaone.integration.customwf.domain.enums.FormDefinitionStatus;
+import com.ethiopiaone.integration.customwf.domain.enums.WfPackageStatus;
 import com.ethiopiaone.integration.customwf.domain.model.CustomWfDmn;
 import com.ethiopiaone.integration.customwf.domain.model.FormDefinition;
 import com.ethiopiaone.integration.customwf.domain.model.WfDmnInputBinding;
@@ -104,7 +105,8 @@ final class InMemoryPackagePorts {
             long id = pkg.id() == null ? seq.incrementAndGet() : pkg.id();
             rows.put(id, pkg.id() == null
                     ? new WfPackage(id, pkg.packageKey(), pkg.name(), pkg.version(), pkg.status(),
-                            pkg.definitionId(), pkg.publishedAt(), pkg.createdAt(), pkg.updatedAt())
+                            pkg.definitionId(), pkg.serviceCatalogId(), pkg.publishedAt(),
+                            pkg.createdAt(), pkg.updatedAt(), pkg.lockVersion())
                     : pkg);
             return rows.get(id);
         }
@@ -132,6 +134,24 @@ final class InMemoryPackagePorts {
             return rows.values().stream()
                     .filter(p -> p.packageKey().equals(packageKey) && p.version().equals(version))
                     .findFirst();
+        }
+
+        @Override
+        public Optional<WfPackage> findActiveByServiceCatalogId(UUID serviceCatalogId) {
+            if (serviceCatalogId == null) {
+                return Optional.empty();
+            }
+            return rows.values().stream()
+                    .filter(p -> serviceCatalogId.equals(p.serviceCatalogId())
+                            && p.status() != WfPackageStatus.RETIRED)
+                    .max(Comparator.comparing(WfPackage::version));
+        }
+
+        @Override
+        public List<WfPackage> listActive() {
+            return rows.values().stream()
+                    .filter(p -> p.status() != WfPackageStatus.RETIRED)
+                    .toList();
         }
 
         @Override

@@ -9,12 +9,14 @@ import com.ethiopiaone.integration.customwf.application.port.out.WfPackageDmnRep
 import com.ethiopiaone.integration.customwf.application.port.out.WfPackageFormRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.WfPackageRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.WfTaskRoleOverrideRepository;
+import com.ethiopiaone.integration.customwf.application.service.dto.PackageArtifacts;
 import com.ethiopiaone.integration.customwf.application.service.dto.PackageFormDraft;
 import com.ethiopiaone.integration.customwf.application.service.dto.PackageValidationInputs;
 import com.ethiopiaone.integration.customwf.domain.enums.FormDefinitionStatus;
 import com.ethiopiaone.integration.customwf.domain.enums.WfDmnInputBindingSource;
 import com.ethiopiaone.integration.customwf.domain.enums.WfPackageStatus;
 import com.ethiopiaone.integration.customwf.domain.exception.CustomWorkflowException;
+import com.ethiopiaone.integration.customwf.domain.exception.PackageLockConflictException;
 import com.ethiopiaone.integration.customwf.domain.exception.PackageValidationFailedException;
 import com.ethiopiaone.integration.customwf.domain.model.CustomWfDefinition;
 import com.ethiopiaone.integration.customwf.domain.model.CustomWfDmn;
@@ -113,6 +115,27 @@ public class WfPackageService {
     @Transactional
     public WfPackage createDraft(String packageKey, String name, String bpmnXml, List<String> dmnXmls,
                                  List<PackageFormDraft> forms) {
+        return createDraft(packageKey, name, bpmnXml, dmnXmls, forms, null);
+    }
+
+    /**
+     * Creates a DRAFT workflow package bound to one catalog service (V47) — the
+     * Malam "New → Workflow" flow. Identical to the unbound overload except that
+     * a {@code serviceCatalogId} is recorded, making the package the service's
+     * one live workflow.
+     *
+     * <p>A service may hold one DRAFT and one PUBLISHED package at a time (V48).
+     * So: no active package → a fresh v1 DRAFT; only a PUBLISHED one → this is
+     * the <em>next version</em>, and the caller's key is ignored in favour of the
+     * live package's key (publishing the new DRAFT then retires the incumbent in
+     * one transaction); an in-progress DRAFT → refused, because
+     * {@code uq_wf_package_service_draft} allows one and the honest answer is
+     * "keep editing the one you have". A {@code null} id keeps the legacy unbound
+     * behaviour.</p>
+     */
+    @Transactional
+    public WfPackage createDraft(String packageKey, String name, String bpmnXml, List<String> dmnXmls,
+                                 List<PackageFormDraft> forms, UUID serviceCatalogId) {
         if (packageKey == null || packageKey.isBlank()) {
             throw new CustomWorkflowException("packageKey is required");
         }
@@ -120,6 +143,25 @@ public class WfPackageService {
             throw new CustomWorkflowException("bpmnXml (BPMN XML string) is required");
         }
         String key = packageKey.trim();
+
+        if (serviceCatalogId != null) {
+            WfPackage active = packageRepository.findActiveByServiceCatalogId(serviceCatalogId).orElse(null);
+            if (active != null && active.status() == WfPackageStatus.DRAFT) {
+                throw new CustomWorkflowException("Service " + serviceCatalogId
+                        + " already has a DRAFT workflow (package " + active.id() + " '"
+                        + active.packageKey() + "' v" + active.version()
+                        + "). Open it from the server to keep editing, or publish it first.");
+            }
+            if (active != null && active.status() == WfPackageStatus.PUBLISHED) {
+                // The author is starting a new version of a live workflow: reuse
+                // the live key so this DRAFT is the next version of the same
+                // package and publishing it retires the incumbent
+                // (uq_wf_package_service_published is per service). The canvas's
+                // own process id may differ — the package key belongs to the
+                // service, not to whoever is drawing the diagram.
+                key = active.packageKey();
+            }
+        }
 
         // The forms go first: A1's service check, the type/key normalisation and
         // the version numbering are all form_definition rules, and rejecting an
@@ -146,7 +188,7 @@ public class WfPackageService {
 
         WfPackage saved = packageRepository.save(new WfPackage(
                 null, key, name, nextVersion(key), WfPackageStatus.DRAFT,
-                definition.id(), null, null, null));
+                definition.id(), serviceCatalogId, null, null, null, 0L));
 
         if (!deployed.isEmpty()) {
             List<WfPackageDmn> links = deployed.stream()
@@ -175,6 +217,161 @@ public class WfPackageService {
     }
 
     /**
+     * Forks a new DRAFT version of a package from a live one — the modeler's
+     * "Open Package from Server…" save path for a PUBLISHED (or RETIRED)
+     * package, which {@link #updateDraft} cannot edit in place.
+     *
+     * <p>The new row keeps the source's {@code package_key} and
+     * {@code serviceCatalogId} and takes the next business version
+     * ({@code max(version) + 1} for the key). It ships whatever artifacts the
+     * caller supplies, exactly like {@link #createDraft}, so a forked version
+     * may change the BPMN, the DMN set and the forms. Publishing it later
+     * retires the incumbent PUBLISHED row of the same key (see
+     * {@link #publish(Long)}), so the service's live workflow is replaced in one
+     * transaction rather than displaced mid-flight.</p>
+     *
+     * <p>Refuses when the source is itself a DRAFT (save it in place instead) or
+     * when the source's service already has a DRAFT — {@code
+     * uq_wf_package_service_draft} allows one DRAFT per <em>service</em>, so a
+     * second fork would be a database violation, reported here by name instead.
+     * The check is deliberately service-scoped, not key-scoped: a stale DRAFT
+     * left over from before the service was recorded on the row shares the key
+     * but cannot collide with this write.</p>
+     */
+    @Transactional
+    public WfPackage createVersionDraft(Long sourceId, String name, String bpmnXml,
+                                        List<String> dmnXmls, List<PackageFormDraft> forms) {
+        WfPackage source = get(sourceId);
+        if (source.status() == WfPackageStatus.DRAFT) {
+            throw new CustomWorkflowException("Package " + sourceId + " is a DRAFT;"
+                    + " save it in place instead of forking a new version");
+        }
+        if (bpmnXml == null || bpmnXml.isBlank()) {
+            throw new CustomWorkflowException("bpmnXml (BPMN XML string) is required");
+        }
+        String key = source.packageKey();
+
+        if (source.serviceCatalogId() != null) {
+            boolean draftExists = packageRepository
+                    .findActiveByServiceCatalogId(source.serviceCatalogId())
+                    .map(p -> p.status() == WfPackageStatus.DRAFT)
+                    .orElse(false);
+            if (draftExists) {
+                throw new CustomWorkflowException("A DRAFT version of '" + key
+                        + "' already exists for this service;"
+                        + " open and continue it instead of forking another");
+            }
+        }
+
+        List<FormDefinition> attachedForms = new ArrayList<>();
+        for (PackageFormDraft draft : nonNull(forms)) {
+            attachedForms.add(formDefinitionService.create(
+                    draft.serviceId(), draft.serviceType(), draft.title(),
+                    draft.schema(), draft.variableMapping(), draft.formKey()));
+        }
+
+        CustomWfDefinition definition = engine.deploy(key, name, bpmnXml);
+
+        List<CustomWfDmn> deployed = new ArrayList<>();
+        for (String dmnXml : nonBlank(dmnXmls)) {
+            deployed.add(dmnService.deploy(null, null, dmnXml));
+        }
+
+        WfPackage saved = packageRepository.save(new WfPackage(
+                null, key, name, nextVersion(key), WfPackageStatus.DRAFT,
+                definition.id(), source.serviceCatalogId(), null, null, null, 0L));
+
+        if (!deployed.isEmpty()) {
+            packageDmnRepository.saveAll(deployed.stream()
+                    .map(dmn -> new WfPackageDmn(saved.id(), dmn.id()))
+                    .distinct()
+                    .toList());
+        }
+        if (!attachedForms.isEmpty()) {
+            packageFormRepository.saveAll(attachedForms.stream()
+                    .map(form -> new WfPackageForm(saved.id(), form.id()))
+                    .toList());
+        }
+        log.info("Package '{}' v{} forked as a new DRAFT from v{} (id {}) with {} DMN, {} form(s), definition {}",
+                key, saved.version(), source.version(), sourceId, deployed.size(), attachedForms.size(),
+                definition.id());
+        return saved;
+    }
+
+    /**
+     * Saves an existing DRAFT in place (V47, {@code PUT /api/v1/packages/{id}}):
+     * the BPMN, the DMN set and the form set are all re-deployed and re-attached
+     * in one transaction, so "Save All" either lands every artifact or none.
+     *
+     * <p>Guarded by the optimistic-lock counter: {@code expectedLockVersion} must
+     * match the stored {@code lockVersion}, otherwise a second author has saved
+     * since this editor loaded the draft and the write is refused with {@link
+     * PackageLockConflictException} rather than silently clobbering their work.</p>
+     *
+     * <p>The package ROW is updated, not replaced — its id, business {@code
+     * version} and {@code serviceCatalogId} are preserved, and only the
+     * {@code definitionId}, name and {@code updatedAt} move. The prior definition
+     * and DMN rows are left in place (they are immutable history); only the
+     * membership joins are re-declared, exactly as {@link #replaceBindings}
+     * re-declares bindings.</p>
+     */
+    @Transactional
+    public WfPackage updateDraft(Long id, String name, String bpmnXml, List<String> dmnXmls,
+                                 List<PackageFormDraft> forms, long expectedLockVersion) {
+        WfPackage pkg = get(id);
+        if (pkg.status() != WfPackageStatus.DRAFT) {
+            throw new CustomWorkflowException("Package " + id + " is " + pkg.status().name()
+                    + "; only a DRAFT can be edited in place — create a new version instead");
+        }
+        if (expectedLockVersion != pkg.lockVersion()) {
+            throw new PackageLockConflictException(id, expectedLockVersion, pkg.lockVersion());
+        }
+        if (bpmnXml == null || bpmnXml.isBlank()) {
+            throw new CustomWorkflowException("bpmnXml (BPMN XML string) is required");
+        }
+        String key = pkg.packageKey();
+
+        List<FormDefinition> attachedForms = new ArrayList<>();
+        for (PackageFormDraft draft : nonNull(forms)) {
+            attachedForms.add(formDefinitionService.create(
+                    draft.serviceId(), draft.serviceType(), draft.title(),
+                    draft.schema(), draft.variableMapping(), draft.formKey()));
+        }
+
+        CustomWfDefinition definition = engine.deploy(key, name, bpmnXml);
+
+        List<CustomWfDmn> deployed = new ArrayList<>();
+        for (String dmnXml : nonBlank(dmnXmls)) {
+            deployed.add(dmnService.deploy(null, null, dmnXml));
+        }
+
+        // Re-declare membership: replace, not merge, so an artifact the author
+        // removed is actually dropped (mirrors replaceBindings).
+        packageDmnRepository.deleteByPackage(id);
+        if (!deployed.isEmpty()) {
+            packageDmnRepository.saveAll(deployed.stream()
+                    .map(dmn -> new WfPackageDmn(id, dmn.id()))
+                    .distinct()
+                    .toList());
+        }
+        packageFormRepository.deleteByPackage(id);
+        if (!attachedForms.isEmpty()) {
+            packageFormRepository.saveAll(attachedForms.stream()
+                    .map(form -> new WfPackageForm(id, form.id()))
+                    .toList());
+        }
+
+        WfPackage saved = packageRepository.save(new WfPackage(
+                id, key, name, pkg.version(), WfPackageStatus.DRAFT, definition.id(),
+                pkg.serviceCatalogId(), pkg.publishedAt(), pkg.createdAt(),
+                LocalDateTime.now(), pkg.lockVersion() + 1));
+        log.info("Package '{}' v{} DRAFT saved in place: definition {}, {} DMN, {} form(s), lock {} -> {}",
+                key, saved.version(), definition.id(), deployed.size(), attachedForms.size(),
+                expectedLockVersion, saved.lockVersion());
+        return saved;
+    }
+
+    /**
      * The package's descriptor, recomputed from the stored BPMN and the DMN graphs
      * in {@code wf_package_dmn}. Nothing is cached: the models are the source of
      * truth, so a re-deployed definition is reflected on the next call.
@@ -186,6 +383,48 @@ public class WfPackageService {
                 .orElseThrow(() -> new CustomWorkflowException("Package " + id + " points at definition "
                         + pkg.definitionId() + ", which no longer exists"));
         return descriptorParser.parse(pkg.packageKey(), definition.bpmnXml(), attachedDmnXmls(id));
+    }
+
+    /**
+     * Everything needed to reopen a package in the editor (GET
+     * {@code /packages/{id}/artifacts}): the package row, its deployed BPMN XML,
+     * and its attached DMN graphs and forms with the payloads an editor imports
+     * — the XML, JSON Schema and variable mappings, not the runtime projection.
+     *
+     * <p>{@link #descriptor(Long)} is the opposite read: it answers "what will
+     * this run?", whereas this answers "what was authored?".</p>
+     */
+    @Transactional(readOnly = true)
+    public PackageArtifacts artifacts(Long id) {
+        WfPackage pkg = get(id);
+        CustomWfDefinition definition = definitionRepository.findById(pkg.definitionId())
+                .orElseThrow(() -> new CustomWorkflowException("Package " + id + " points at definition "
+                        + pkg.definitionId() + ", which no longer exists"));
+
+        List<PackageArtifacts.DmnArtifact> dmns = packageDmnRepository.findByPackage(id).stream()
+                .map(link -> dmnRepository.findById(link.dmnId()).orElse(null))
+                .filter(Objects::nonNull)
+                .map(dmn -> new PackageArtifacts.DmnArtifact(
+                        dmn.id(), dmn.dmnKey(), dmn.name(), dmn.version(), dmn.dmnXml(), dmn.decisionIds()))
+                .toList();
+
+        List<PackageArtifacts.FormArtifact> forms = packageFormRepository.findByPackage(id).stream()
+                .map(link -> formById(link.formId()).orElse(null))
+                .filter(Objects::nonNull)
+                .map(form -> new PackageArtifacts.FormArtifact(
+                        form.id(),
+                        form.serviceId() == null ? null : form.serviceId().toString(),
+                        form.serviceType(), form.formKey(), form.title(), form.version(),
+                        form.status() == null ? null : form.status().name(),
+                        form.fields(), form.variableMapping()))
+                .toList();
+
+        return new PackageArtifacts(
+                pkg.id(), pkg.packageKey(), pkg.name(), pkg.version(), pkg.status().name(),
+                pkg.definitionId(),
+                pkg.serviceCatalogId() == null ? null : pkg.serviceCatalogId().toString(),
+                pkg.lockVersion(),
+                definition.bpmnXml(), dmns, forms);
     }
 
     /** The publish gate, callable on its own so an author can check before trying. */
@@ -365,8 +604,9 @@ public class WfPackageService {
                 .ifPresent(incumbent -> {
                     packageRepository.save(new WfPackage(
                             incumbent.id(), incumbent.packageKey(), incumbent.name(), incumbent.version(),
-                            WfPackageStatus.RETIRED, incumbent.definitionId(), incumbent.publishedAt(),
-                            incumbent.createdAt(), now));
+                            WfPackageStatus.RETIRED, incumbent.definitionId(), incumbent.serviceCatalogId(),
+                            incumbent.publishedAt(), incumbent.createdAt(), now,
+                            incumbent.lockVersion() + 1));
                     log.info("Package '{}' v{} retired by the publication of v{}",
                             incumbent.packageKey(), incumbent.version(), pkg.version());
                 });
@@ -381,7 +621,8 @@ public class WfPackageService {
 
         WfPackage published = packageRepository.save(new WfPackage(
                 pkg.id(), pkg.packageKey(), pkg.name(), pkg.version(),
-                WfPackageStatus.PUBLISHED, pkg.definitionId(), now, pkg.createdAt(), now));
+                WfPackageStatus.PUBLISHED, pkg.definitionId(), pkg.serviceCatalogId(), now,
+                pkg.createdAt(), now, pkg.lockVersion() + 1));
         log.info("Package '{}' v{} published ({} warning(s))",
                 published.packageKey(), published.version(), report.warnings().size());
         return published;
@@ -698,6 +939,12 @@ public class WfPackageService {
     @Transactional(readOnly = true)
     public List<WfPackage> list() {
         return packageRepository.list();
+    }
+
+    /** Every DRAFT or PUBLISHED package — the services that already own a workflow. */
+    @Transactional(readOnly = true)
+    public List<WfPackage> listActive() {
+        return packageRepository.listActive();
     }
 
     private static List<String> nonBlank(List<String> values) {

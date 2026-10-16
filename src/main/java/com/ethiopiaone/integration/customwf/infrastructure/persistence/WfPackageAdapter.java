@@ -9,10 +9,16 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
 public class WfPackageAdapter implements WfPackageRepository {
+
+    /** The two statuses a live workflow can be in; RETIRED is history, not active. */
+    private static final Set<WfPackageStatus> ACTIVE_STATUSES =
+            Set.of(WfPackageStatus.DRAFT, WfPackageStatus.PUBLISHED);
 
     private final WfPackageJpaRepository repo;
     private final WfPackagePersistenceMapper mapper;
@@ -41,6 +47,20 @@ public class WfPackageAdapter implements WfPackageRepository {
     @Override
     public Optional<WfPackage> findByKeyAndVersion(String packageKey, Integer version) {
         return repo.findByPackageKeyAndVersion(packageKey, version).map(mapper::toDomain);
+    }
+
+    @Override
+    public Optional<WfPackage> findActiveByServiceCatalogId(UUID serviceCatalogId) {
+        if (serviceCatalogId == null) {
+            return Optional.empty();
+        }
+        return repo.findTopByServiceCatalogIdAndStatusInOrderByVersionDesc(serviceCatalogId, ACTIVE_STATUSES)
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    public List<WfPackage> listActive() {
+        return repo.findByStatusIn(ACTIVE_STATUSES).stream().map(mapper::toDomain).toList();
     }
 
     @Override

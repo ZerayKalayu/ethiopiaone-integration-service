@@ -246,7 +246,7 @@ class FormSchemaServiceTest {
         org.mockito.Mockito.when(packages.findById(PUBLISHED_PACKAGE_ID))
                 .thenReturn(Optional.of(new WfPackage(PUBLISHED_PACKAGE_ID,
                         "business-registration", "Business Registration", 1,
-                        packageStatus, 7L, null, null, null)));
+                        packageStatus, 7L, null, null, null, null, 0L)));
 
         var forms = org.mockito.Mockito.mock(
                 com.ethiopiaone.integration.customwf.application.port.out.FormDefinitionRepository.class);

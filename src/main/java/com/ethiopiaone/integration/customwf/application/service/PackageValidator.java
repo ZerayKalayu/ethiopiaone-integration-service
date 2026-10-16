@@ -22,6 +22,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -51,10 +52,13 @@ import java.util.stream.Collectors;
  *       {@code <ethio:formDefinition formKey>} that no form this package can
  *       reach carries, so the tasklist's {@code /forms/by-key/{key}} lookup
  *       would 404 the first time a citizen opens it.</li>
+ *   <li>{@link #DECISION_OUTCOME_UNREACHABLE} — a decision can return both an
+ *       approval and a rejection outcome, but the process's gateway conditions
+ *       branch on only one of them, so the other outcome is unreachable.</li>
  * </ol>
  *
  * <p>Warning:</p>
- * <ol start="7">
+ * <ol start="8">
  *   <li>{@link #UNPRODUCED_CONDITION_VARIABLE} — a gateway condition reads a
  *       process variable that nothing in the package declares as producing. A
  *       warning, not an error: the variable may legitimately arrive from outside
@@ -86,7 +90,13 @@ public class PackageValidator {
     public static final String TOPIC_WITHOUT_HANDLER = "TOPIC_WITHOUT_HANDLER";
     public static final String FORM_FIELD_NOT_IN_TARGET_FORM = "FORM_FIELD_NOT_IN_TARGET_FORM";
     public static final String FORM_KEY_UNRESOLVED = "FORM_KEY_UNRESOLVED";
+    public static final String DECISION_OUTCOME_UNREACHABLE = "DECISION_OUTCOME_UNREACHABLE";
     public static final String UNPRODUCED_CONDITION_VARIABLE = "UNPRODUCED_CONDITION_VARIABLE";
+
+    /** An outcome value that reads as an approval, however it is spelled. */
+    private static final Pattern APPROVAL_OUTCOME = Pattern.compile("approv", Pattern.CASE_INSENSITIVE);
+    /** An outcome value that reads as a rejection, however it is spelled. */
+    private static final Pattern REJECTION_OUTCOME = Pattern.compile("reject", Pattern.CASE_INSENSITIVE);
 
     /** The live custom-engine handler registry, injected exactly as the dispatcher takes it. */
     private final List<CustomServiceTaskHandler> handlers;
@@ -107,6 +117,7 @@ public class PackageValidator {
 
         unboundDmnInputs(descriptor, inputs, callerByDecision, errors);
         decisionsNotAttached(callerByDecision, inputs, errors);
+        decisionOutcomesUnreachable(descriptor, callerByDecision, errors);
         userTasksWithoutRole(descriptor, inputs, errors);
         topicsWithoutHandler(descriptor, errors);
         formFieldsOutsideTargetForm(inputs, errors);
@@ -208,6 +219,58 @@ public class PackageValidator {
             }
         }
         return callers;
+    }
+
+    // ---------------------------------------------------------------- ERROR 7
+
+    /**
+     * A decision that can return both an approval and a rejection outcome must
+     * have both outcomes reachable in the process: if the decision table can say
+     * {@code "rejected"}, some gateway condition must branch on a rejected-style
+     * value, and likewise for approval. A process that only ever branches on
+     * {@code =decision = "approved"} would silently treat every rejection as if
+     * the approval branch matched (or dead-end), which is exactly the mistake
+     * this gate exists to catch.
+     *
+     * <p>Scoped to the decisions the BPMN actually calls, and only to those that
+     * declare <em>both</em> vocabularies — a decision that only ever approves
+     * needs no rejection branch. The comparison is on the quoted string literals
+     * the process branches on, matched case-insensitively on the {@code approv-}
+     * / {@code reject-} stems so {@code "APPROVED"}, {@code "Approved"} and
+     * {@code "approved"} all count. The literal set is process-wide (the
+     * descriptor carries no per-branch topology), which makes the rule weaker
+     * than word-by-word reachability but never stronger.</p>
+     */
+    private void decisionOutcomesUnreachable(PackageDescriptor descriptor,
+                                             Map<String, String> callerByDecision,
+                                             List<Finding> errors) {
+        boolean branchApproves = descriptor.conditionLiterals().stream()
+                .anyMatch(literal -> APPROVAL_OUTCOME.matcher(literal).find());
+        boolean branchRejects = descriptor.conditionLiterals().stream()
+                .anyMatch(literal -> REJECTION_OUTCOME.matcher(literal).find());
+
+        callerByDecision.forEach((decisionId, callerElementId) ->
+                descriptor.decision(decisionId).ifPresent(decision -> {
+                    boolean canApprove = decision.outputLiterals().stream()
+                            .anyMatch(value -> APPROVAL_OUTCOME.matcher(value).find());
+                    boolean canReject = decision.outputLiterals().stream()
+                            .anyMatch(value -> REJECTION_OUTCOME.matcher(value).find());
+                    if (!canApprove || !canReject) {
+                        return;
+                    }
+                    if (branchApproves && branchRejects) {
+                        return;
+                    }
+                    String missing = !branchApproves ? "approval" : "rejection";
+                    errors.add(new Finding(
+                            DECISION_OUTCOME_UNREACHABLE,
+                            decisionId,
+                            "decision '" + decisionId + "' (called by task '" + callerElementId
+                                    + "') can return both an approval and a rejection outcome, but the"
+                                    + " process branches only on " + (branchApproves ? "approval" : "rejection")
+                                    + " values; no path reaches the " + missing
+                                    + " outcome. Add a gateway branch for the missing outcome."));
+                }));
     }
 
     // ---------------------------------------------------------------- ERROR 3
