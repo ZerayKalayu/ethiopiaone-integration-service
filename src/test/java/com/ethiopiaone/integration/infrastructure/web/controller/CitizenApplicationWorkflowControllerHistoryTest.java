@@ -3,6 +3,7 @@ package com.ethiopiaone.integration.infrastructure.web.controller;
 import com.ethiopiaone.integration.application.port.out.CitizenApplicationRepository;
 import com.ethiopiaone.integration.application.port.out.CitizenApplicationStatusHistoryRepository;
 import com.ethiopiaone.integration.application.service.CitizenApplicationService;
+import com.ethiopiaone.integration.application.service.CitizenApplicationAccessGuard;
 import com.ethiopiaone.integration.application.service.workflow.CitizenWorkflowOrchestrationService;
 import com.ethiopiaone.integration.application.service.workflow.WorkflowTransitionService;
 import com.ethiopiaone.integration.domain.enums.ApplicationStatus;
@@ -137,8 +138,8 @@ class CitizenApplicationWorkflowControllerHistoryTest {
                 applications,
                 historyRepo,
                 mock(CitizenApplicationService.class),
-                transitionService);
-
+                transitionService,
+                mock(CitizenApplicationAccessGuard.class));
         Map<String, Object> body = controller.getWorkflowState(referenceNumber).getBody();
 
         @SuppressWarnings("unchecked")
@@ -176,7 +177,8 @@ class CitizenApplicationWorkflowControllerHistoryTest {
                 applications,
                 historyRepo,
                 mock(CitizenApplicationService.class),
-                new WorkflowTransitionService());
+                new WorkflowTransitionService(),
+                mock(CitizenApplicationAccessGuard.class));
 
         Map<String, Object> body = controller.getWorkflowState(referenceNumber).getBody();
 

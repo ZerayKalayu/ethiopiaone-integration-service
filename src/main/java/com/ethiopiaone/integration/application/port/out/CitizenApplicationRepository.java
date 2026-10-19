@@ -31,6 +31,10 @@ public interface CitizenApplicationRepository {
     List<CitizenApplication> findByApplicationStatus(ApplicationStatus status);
 
     PageResult<CitizenApplication> findAll(PageRequest pageRequest);
+
+    /** Citizen-scoped list: only the applications submitted by {@code submittedBy}. */
+    PageResult<CitizenApplication> findAllBySubmittedBy(
+            String submittedBy, PageRequest pageRequest);
     //Page<CitizenApplication> findAll(Pageable pageable);
     void delete(CitizenApplication citizenApplication);
 }

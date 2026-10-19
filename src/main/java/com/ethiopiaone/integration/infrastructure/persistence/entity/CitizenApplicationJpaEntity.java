@@ -29,7 +29,9 @@ import java.util.UUID;
                 @Index(name = "idx_citizen_app_phone",
                         columnList = "phone_number"),
                 @Index(name = "idx_citizen_app_status",
-                        columnList = "application_status")
+                        columnList = "application_status"),
+                @Index(name = "idx_citizen_app_submitted_by",
+                        columnList = "submitted_by")
         }
 )
 @Getter
@@ -58,6 +60,9 @@ public class CitizenApplicationJpaEntity {
 
     @Column(name = "service_type", length = 100)
     private String serviceType;
+
+    @Column(name = "submitted_by", length = 100)
+    private String submittedBy;
 
     // ── Applicant core — real typed columns for direct querying ────────────
     @Column(name = "full_name", nullable = false)

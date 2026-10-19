@@ -2,6 +2,7 @@ package com.ethiopiaone.integration.infrastructure.web.controller;
 
 import com.ethiopiaone.integration.application.port.out.CitizenApplicationRepository;
 import com.ethiopiaone.integration.application.port.out.CitizenApplicationStatusHistoryRepository;
+import com.ethiopiaone.integration.application.service.CitizenApplicationAccessGuard;
 import com.ethiopiaone.integration.application.service.CitizenApplicationService;
 import com.ethiopiaone.integration.application.service.workflow.CitizenWorkflowOrchestrationService;
 import com.ethiopiaone.integration.application.service.workflow.WorkflowTransitionService;
@@ -35,12 +36,14 @@ public class CitizenApplicationWorkflowController {
     private final CitizenApplicationStatusHistoryRepository historyRepository;
     private final CitizenApplicationService citizenApplicationService;
     private final WorkflowTransitionService workflowTransitionService;
+    private final CitizenApplicationAccessGuard accessGuard;
 
     @GetMapping("/{applicationNumber}/workflow/progress")
     public ResponseEntity<WorkflowProgressResponse> getWorkflowProgress(
             @PathVariable String applicationNumber
     ) {
         log.info("Fetching workflow progress. applicationNumber={}", applicationNumber);
+        assertReadable(applicationNumber);
         return ResponseEntity.ok(orchestrationService.getWorkflowProgress(applicationNumber));
     }
 
@@ -49,6 +52,7 @@ public class CitizenApplicationWorkflowController {
             @PathVariable String applicationNumber
     ) {
         log.info("Fetching workflow diagram. applicationNumber={}", applicationNumber);
+        assertReadable(applicationNumber);
         return ResponseEntity.ok(orchestrationService.getWorkflowDiagram(applicationNumber));
     }
 
@@ -61,6 +65,8 @@ public class CitizenApplicationWorkflowController {
         CitizenApplication application = citizenApplicationRepository
                 .findByApplicationNumber(applicationNumber)
                 .orElseThrow(() -> new CitizenApplicationNotFoundException(applicationNumber));
+
+        accessGuard.assertCanRead(application);
 
         List<AllowedTransition> transitions = workflowTransitionService
                 .getAllowedTransitions(application.getApplicationStatus(), application.getCurrentWorkflowStep());
@@ -162,5 +168,16 @@ public class CitizenApplicationWorkflowController {
 
         // Re-fetch after update
         return getWorkflowState(applicationNumber);
+    }
+
+    /**
+     * Citizens may only read workflow data for their own applications; staff
+     * and API-key callers are exempt (see {@link CitizenApplicationAccessGuard}).
+     */
+    private void assertReadable(String applicationNumber) {
+        CitizenApplication application = citizenApplicationRepository
+                .findByApplicationNumber(applicationNumber)
+                .orElseThrow(() -> new CitizenApplicationNotFoundException(applicationNumber));
+        accessGuard.assertCanRead(application);
     }
 }

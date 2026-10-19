@@ -101,6 +101,24 @@ public class CitizenApplicationRepositoryAdapter
         );
     }
 
+    @Override
+    public PageResult<CitizenApplication> findAllBySubmittedBy(
+            String submittedBy, PageRequest request) {
+
+        Pageable pageable =
+                org.springframework.data.domain.PageRequest.of(
+                        request.page(),
+                        request.size(),
+                        org.springframework.data.domain.Sort
+                                .by("submittedAt")
+                                .descending()
+                );
+
+        return mapper.toPageResult(
+                jpaRepository.findBySubmittedBy(submittedBy, pageable)
+        );
+    }
+
     public Page<CitizenApplication> findAll(Pageable pageable) {
 
         return jpaRepository

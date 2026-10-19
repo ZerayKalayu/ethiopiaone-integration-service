@@ -22,6 +22,14 @@ public class CitizenApplication {
     private String serviceName;
     private String serviceCategory;
     private String serviceType;
+
+    /**
+     * Username (JWT subject) of the authenticated citizen who submitted this
+     * application. NULL for legacy / system-submitted rows. Drives the
+     * citizen-scoped list and detail reads.
+     */
+    private String submittedBy;
+
     private ApplicantInfo applicantInfo;
     private Map<String, Object> serviceFormData;
     private List<UploadedDocumentRef> uploadedDocuments;
@@ -95,6 +103,20 @@ public class CitizenApplication {
         this.updatedAt = LocalDateTime.now();
     }
 
+    /**
+     * Stamps the authenticated submitter (JWT subject) onto this application.
+     * No-op for blank/unknown usernames or when already set, so system-to-system
+     * submissions never accidentally claim ownership for a real user.
+     */
+    public void recordSubmittedBy(String submittedBy) {
+        if (this.submittedBy == null
+                && submittedBy != null
+                && !submittedBy.isBlank()
+                && !"anonymousUser".equals(submittedBy)) {
+            this.submittedBy = submittedBy;
+        }
+    }
+
     public static CitizenApplication create(
             UUID serviceId,
             String serviceName,
@@ -139,6 +161,7 @@ public class CitizenApplication {
                 .serviceName(this.serviceName)
                 .serviceCategory(this.serviceCategory)
                 .serviceType(this.serviceType)
+                .submittedBy(this.submittedBy)
                 .applicantInfo(this.applicantInfo)
                 .serviceFormData(this.serviceFormData)
                 .uploadedDocuments(this.uploadedDocuments)
@@ -221,6 +244,8 @@ public class CitizenApplication {
                 .serviceCategory(this.serviceCategory)
 
                 .serviceType(this.serviceType)
+
+                .submittedBy(this.submittedBy)
 
                 .applicantInfo(this.applicantInfo)
 

@@ -2,7 +2,9 @@
 package com.ethiopiaone.integration.infrastructure.web.controller;
 
 import com.ethiopiaone.integration.application.port.out.CitizenApplicationRepository;
+import com.ethiopiaone.integration.application.service.CitizenApplicationAccessGuard;
 import com.ethiopiaone.integration.application.service.ManageDocumentService;
+import com.ethiopiaone.integration.domain.exception.CitizenApplicationNotFoundException;
 import com.ethiopiaone.integration.domain.model.CitizenApplication;
 import com.ethiopiaone.integration.domain.model.UploadedDocument;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +27,7 @@ public class CitizenApplicationDocumentController {
 
     private final ManageDocumentService manageDocumentService;
     private final CitizenApplicationRepository citizenApplicationRepository;
+    private final CitizenApplicationAccessGuard accessGuard;
 
     // ── Upload ─────────────────────────────────────────────────────────────────
 
@@ -46,6 +49,7 @@ public class CitizenApplicationDocumentController {
             @PathVariable UUID id
     ) {
         UploadedDocument document = manageDocumentService.get(id);
+        assertDocumentOwner(document.applicationId());
         return ResponseEntity.ok(document);
     }
 
@@ -55,6 +59,7 @@ public class CitizenApplicationDocumentController {
     public ResponseEntity<List<UploadedDocument>> listByApplication(
             @PathVariable UUID applicationId
     ) {
+        assertApplicationOwner(applicationId);
         List<UploadedDocument> documents =
                 manageDocumentService.getByApplication(applicationId);
         return ResponseEntity.ok(documents);
@@ -75,6 +80,8 @@ public class CitizenApplicationDocumentController {
             return ResponseEntity.ok(List.of());
         }
 
+        accessGuard.assertCanRead(app);
+
         List<UploadedDocument> documents =
                 manageDocumentService.getByApplication(app.getApplicationId());
         return ResponseEntity.ok(documents);
@@ -87,6 +94,7 @@ public class CitizenApplicationDocumentController {
             @PathVariable UUID id
     ) {
         UploadedDocument document = manageDocumentService.get(id);
+        assertDocumentOwner(document.applicationId());
 
         InputStreamResource resource =
                 new InputStreamResource(manageDocumentService.download(id));
@@ -134,5 +142,25 @@ public class CitizenApplicationDocumentController {
     ) {
         manageDocumentService.delete(id);
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Guards document reads addressed by application id. When the application
+     * exists but is not readable by the caller, the shared guard raises 404 —
+     * the same response as a missing application, so no existence is leaked.
+     */
+    private void assertApplicationOwner(UUID applicationId) {
+        citizenApplicationRepository.findByApplicationId(applicationId)
+                .ifPresent(accessGuard::assertCanRead);
+    }
+
+    private void assertDocumentOwner(UUID applicationId) {
+        if (applicationId == null) {
+            return;
+        }
+        CitizenApplication app = citizenApplicationRepository
+                .findByApplicationId(applicationId)
+                .orElseThrow(() -> new CitizenApplicationNotFoundException(applicationId));
+        accessGuard.assertCanRead(app);
     }
 }

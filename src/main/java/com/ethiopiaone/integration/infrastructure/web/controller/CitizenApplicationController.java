@@ -5,6 +5,7 @@ import com.ethiopiaone.integration.application.common.pagination.PageRequest;
 import com.ethiopiaone.integration.application.common.pagination.PageResult;
 import com.ethiopiaone.integration.application.port.out.CitizenApplicationRepository;
 import com.ethiopiaone.integration.application.service.ApplicationCallbackService;
+import com.ethiopiaone.integration.application.service.CitizenApplicationAccessGuard;
 import com.ethiopiaone.integration.application.service.CitizenApplicationService;
 import com.ethiopiaone.integration.application.service.CitizenApplicationValidationService;
 import com.ethiopiaone.integration.application.service.ManageDocumentService;
@@ -55,6 +56,7 @@ public class CitizenApplicationController {
     private final WorkflowTransitionService workflowTransitionService;
     private final CitizenApplicationRepository repository;
     private final CitizenApplicationWebMapper mapper;
+    private final CitizenApplicationAccessGuard accessGuard;
 
 
     private static final String LOCAL_CALLBACK_URL =
@@ -217,6 +219,8 @@ public class CitizenApplicationController {
             @PathVariable UUID applicationId
     ) {
 
+        assertDocumentOwner(applicationId);
+
         List<UploadedDocument> docs =
                 manageDocumentService.getByApplication(applicationId);
 
@@ -228,6 +232,8 @@ public class CitizenApplicationController {
             @PathVariable UUID applicationId
     ) {
 
+        assertDocumentOwner(applicationId);
+
         return manageDocumentService.getByApplication(applicationId);
     }
 
@@ -235,6 +241,8 @@ public class CitizenApplicationController {
     public ResponseEntity<InputStreamResource> download(
             @PathVariable UUID applicationId
     ) {
+
+        assertDocumentOwner(applicationId);
 
         List<UploadedDocument> docs =
                 manageDocumentService.getByApplication(applicationId);
@@ -313,6 +321,8 @@ public class CitizenApplicationController {
 
         CitizenApplication domain = mapper.toDomain(request);
 
+        domain.recordSubmittedBy(accessGuard.currentUsername());
+
         validationService.validate(domain); // → 422 if invalid
 
         CitizenApplication saved = repository.save(domain);
@@ -335,6 +345,8 @@ public class CitizenApplicationController {
                 .findByApplicationNumber(applicationNumber)
                 .orElseThrow(() -> new ServiceRequestNotFoundException(
                         "Application not found: " + applicationNumber));
+
+        accessGuard.assertCanRead(application);
 
         return ResponseEntity.ok(mapper.toStatusResponse(application));
     }
@@ -376,10 +388,14 @@ public class CitizenApplicationController {
             int size
     ) {
 
-        PageResult<CitizenApplication> result =
-                repository.findAll(
-                        new PageRequest(page, size)
-                );
+        PageRequest pageRequest = new PageRequest(page, size);
+
+        // Agency officers / super admins (and service API keys) see every
+        // application. Every other authenticated caller is a citizen and sees
+        // only the applications they submitted themselves.
+        PageResult<CitizenApplication> result = accessGuard.isStaff()
+                ? repository.findAll(pageRequest)
+                : findOwnApplications(accessGuard.currentUsername(), pageRequest);
 
         PageResult<ApplicationSummaryResponse> response =
                 new PageResult<>(
@@ -406,6 +422,31 @@ public class CitizenApplicationController {
         return ResponseEntity.ok(response);
     }
 
+    /**
+     * An authenticated caller without a resolvable username cannot own any
+     * application, so the scoped list is empty rather than unfiltered.
+     */
+    private PageResult<CitizenApplication> findOwnApplications(
+            String username, PageRequest pageRequest) {
+
+        if (username == null) {
+            return new PageResult<>(
+                    List.of(), pageRequest.page(), pageRequest.size(), 0, 0, true, true);
+        }
+        return repository.findAllBySubmittedBy(username, pageRequest);
+    }
+
+    /**
+     * Guards document reads that are addressed by application id. When the
+     * application exists but is not readable by the caller, the shared guard
+     * raises the same 404 as a missing application. An unknown application id
+     * keeps the pre-existing empty/not-found behaviour.
+     */
+    private void assertDocumentOwner(UUID applicationId) {
+        repository.findByApplicationId(applicationId)
+                .ifPresent(accessGuard::assertCanRead);
+    }
+
     @GetMapping("/application/{applicationNumber}")
     public ResponseEntity<ApplicationDetailsResponse> getApplication(
 
@@ -417,6 +458,8 @@ public class CitizenApplicationController {
                         new ServiceRequestNotFoundException(
                                 "Application not found: "
                                         + applicationNumber));
+
+        accessGuard.assertCanRead(application);
 
         return ResponseEntity.ok(
                 mapper.toDetailsResponse(application)
@@ -437,6 +480,8 @@ public class CitizenApplicationController {
                                         "Application not found: "
                                                 + applicationNumber
                                 ));
+
+        accessGuard.assertCanRead(application);
 
         List<AllowedTransition> transitions =
                 workflowTransitionService.getAllowedTransitions(
@@ -745,6 +790,8 @@ public class CitizenApplicationController {
                         request.serviceFormData(),
                         uploadedDocuments
                 );
+
+        application.recordSubmittedBy(accessGuard.currentUsername());
 
         CitizenApplication saved =
                 citizenApplicationService.submit(application);

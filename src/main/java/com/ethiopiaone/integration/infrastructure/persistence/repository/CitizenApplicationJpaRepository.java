@@ -35,6 +35,10 @@ public interface CitizenApplicationJpaRepository
     List<CitizenApplicationJpaEntity> findByApplicationStatus(
             ApplicationStatus status);
 
+    // Citizen-scoped list: only the applications the caller submitted.
+    Page<CitizenApplicationJpaEntity> findBySubmittedBy(
+            String submittedBy, Pageable pageable);
+
     // JPQL for applicationStatus + serviceId combined filter
     @Query("SELECT e FROM CitizenApplicationJpaEntity e " +
             "WHERE e.serviceId = :serviceId " +
