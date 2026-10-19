@@ -454,7 +454,7 @@ class WfPackageControllerTest {
                         .param("serviceCatalogId", WfPackageServiceTest.PASSPORT_SERVICE_ID))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error")
-                        .value(org.hamcrest.Matchers.containsString("already has an active workflow")));
+                        .value(org.hamcrest.Matchers.containsString("already has a DRAFT workflow")));
     }
 
     @Test
