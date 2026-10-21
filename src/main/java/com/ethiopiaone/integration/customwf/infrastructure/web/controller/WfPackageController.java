@@ -59,10 +59,9 @@ import java.util.UUID;
  * path stays JWT-protected - only the modeler's authoring endpoints were
  * opened.</p>
  *
- * <p>Upload is multipart, matching {@code WorkflowDeploymentController}'s
- * {@code @RequestPart} + {@code MULTIPART_FORM_DATA_VALUE} shape, because a
- * package is by definition a set of files. The BPMN goes in {@code bpmn} and at
- * least one DMN in {@code dmn}, repeated once per graph.</p>
+ * <p>Upload is multipart ({@code @RequestPart} + {@code MULTIPART_FORM_DATA_VALUE}),
+ * because a package is by definition a set of files. The BPMN goes in
+ * {@code bpmn} and at least one DMN in {@code dmn}, repeated once per graph.</p>
  */
 @Slf4j
 @RestController

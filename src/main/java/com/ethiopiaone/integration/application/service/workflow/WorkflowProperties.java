@@ -29,27 +29,7 @@ import java.util.UUID;
 @ConfigurationProperties(prefix = "ethiopiaone.workflow")
 public class WorkflowProperties {
 
-    private boolean autoDeployEnabled = false;
-
-    /**
-     * When {@code true} (default, current behaviour) an application with no
-     * matching active custom-engine definition falls back to the legacy
-     * Camunda/Zeebe path. Set to {@code false} to make the Malam engine the only
-     * orchestrator (no Camunda fallback). Default keeps existing behaviour.
-     */
-    private boolean legacyCamundaEnabled = true;
-
-    private String autoDeployResource = "classpath:passport-process-new.bpmn";
-
-    private List<String> autoDeployResources = new ArrayList<>();
-
-    private boolean taskSyncEnabled = true;
-
-    private long taskSyncIntervalMs = 15_000;
-
     private List<ProcessDefinition> processDefinitions = new ArrayList<>();
-
-    private List<JobWorkerBinding> jobWorkers = new ArrayList<>();
 
     private Map<String, String> taskElementIds = new LinkedHashMap<>();
 
@@ -355,14 +335,5 @@ public class WorkflowProperties {
          * carry a matching {@code serviceType}.
          */
         private Map<String, FormSchema> typeFormSchemas = new LinkedHashMap<>();
-    }
-
-    @Getter
-    @Setter
-    public static class JobWorkerBinding {
-
-        private String jobType;
-        private String serviceAction;
-        private Integer maxJobsActive;
     }
 }

@@ -170,14 +170,6 @@
 		</dependency>
 
 		<!-- ── Swagger / OpenAPI ─────────────────────────────────────────── -->
-		<!-- Camunda 8.6 Spring SDK: auto-configures the ZeebeClient bean
-             from zeebe.client.* properties (self-managed engine). -->
-		<dependency>
-			<groupId>io.camunda</groupId>
-			<artifactId>spring-boot-starter-camunda-sdk</artifactId>
-			<version>8.6.19</version>
-		</dependency>
-
 		<dependency>
 			<groupId>org.springdoc</groupId>
 			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
@@ -188,10 +180,10 @@
 		     Used ONLY by the Camunda-free custom DMN kernel (customwf/domain/dmn).
 		     Provides the full DMN 1.3 unary-test + FEEL expression grammar
 		     (evalUnaryTests / evalExpression), so the kernel only has to model
-		     the table structure (hit policy, rules, outputs). Deliberately
-		     independent of the Camunda SDK above: the custom engine must work
-		     with or without it. scala-library is pinned to the Scala 2.13 build
-		     of feel-scala. -->
+		     the table structure (hit policy, rules, outputs). Deliberately the
+		     same FEEL engine Camunda's own DMN runtime uses, but nothing else in
+		     this service depends on Camunda. scala-library is pinned to the
+		     Scala 2.13 build of feel-scala. -->
 		<dependency>
 			<groupId>org.camunda.feel</groupId>
 			<artifactId>feel-engine</artifactId>

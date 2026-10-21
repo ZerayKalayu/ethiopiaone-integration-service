@@ -2,7 +2,6 @@ package com.ethiopiaone.integration.application.service.workflow;
 
 import com.ethiopiaone.integration.application.port.out.CitizenApplicationRepository;
 import com.ethiopiaone.integration.application.port.out.WorkflowDefinitionRepository;
-import com.ethiopiaone.integration.application.port.out.WorkflowEngine;
 import com.ethiopiaone.integration.application.port.out.WorkflowInstanceRepository;
 import com.ethiopiaone.integration.application.port.out.WorkflowTaskRepository;
 import com.ethiopiaone.integration.domain.enums.WorkflowInstanceStatus;
@@ -40,7 +39,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Correlates citizen applications with running Camunda process instances
+ * Correlates citizen applications with running workflow instances
  * and mirrors open engine user tasks into the local workflow_task table.
  */
 @Slf4j
@@ -48,7 +47,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CitizenWorkflowOrchestrationService {
 
-    private final WorkflowEngine workflowEngine;
     private final WorkflowDefinitionRepository definitionRepository;
     private final WorkflowInstanceRepository instanceRepository;
     private final WorkflowTaskRepository taskRepository;
@@ -71,9 +69,9 @@ public class CitizenWorkflowOrchestrationService {
     public CitizenApplication startWorkflowForApplication(CitizenApplication application) {
         // Resolve the bound process id for the application's service first. The
         // custom (Camunda-free) engine takes precedence when an active custom
-        // definition matches that bound process id — even if no Camunda
+        // definition matches that bound process id — even if no legacy
         // workflow_definition row exists yet (custom definitions live in the
-        // custom_wf_definition table, not in Camunda).
+        // custom_wf_definition table).
         Optional<ServiceWorkflowBinding> bindingOpt = bindingService.resolveBinding(application);
         if (bindingOpt.isEmpty()) {
             log.warn("No workflow binding for serviceId='{}' serviceCategory='{}'; " +
@@ -100,73 +98,11 @@ public class CitizenWorkflowOrchestrationService {
             return startCustomWorkflowForApplication(application, customDef.get(), variables, packageId);
         }
 
-        // No active custom-engine definition matched the bound process. The legacy
-        // Camunda/Zeebe fallback below runs only while legacy-camunda-enabled is
-        // true (the default). When disabled, the Malam engine is the only
-        // orchestrator and the application is stored without a workflow instance.
-        if (!workflowProperties.isLegacyCamundaEnabled()) {
-            log.warn("No active custom workflow definition for bound process '{}'; " +
-                            "legacy Camunda path disabled — application {} stored without a workflow instance",
-                    boundProcessId, application.getApplicationNumber());
-            return application;
-        }
-
-        WorkflowDefinition definition = bindingService.resolveDefinition(application)
-                .orElse(null);
-
-        if (definition == null) {
-            log.warn("No workflow process for application {}; " +
-                            "application will be stored without a workflow instance",
-                    application.getApplicationNumber());
-            return application;
-        }
-
-        // Schema-driven validation of the submitted service form data before
-        // starting the process instance. Relaxed (no-op) when no schema is
-        // configured for the service.
-        formSchemaService.validateServiceFormData(
+        log.warn(
+                "No active custom workflow definition matched bound process {} for application {}; application will be stored without a workflow instance",
                 boundProcessId,
-                application.getServiceId(),
-                application.getServiceCategory(),
-                application.getServiceType(),
-                application.getServiceFormData()
-        );
-
-        Map<String, Object> variables = buildProcessVariables(application, boundProcessId);
-
-        StartedWorkflowInstance started = workflowEngine.startInstance(
-                definition.getBpmnProcessId(),
-                variables
-        );
-
-        WorkflowInstance instance = instanceRepository.save(
-                WorkflowInstance.builder()
-                        .processInstanceKey(started.processInstanceKey())
-                        .bpmnProcessId(started.bpmnProcessId())
-                        .processDefinitionKey(started.processDefinitionKey())
-                        .businessKey(application.getApplicationNumber())
-                        .correlationId(UUID.randomUUID())
-                        .citizenApplicationId(application.getId())
-                        .status(WorkflowInstanceStatus.ACTIVE)
-                        .variables(variables)
-                        .build()
-        );
-
-        List<WorkflowTask> openTasks = syncOpenTasks(instance);
-
-        WorkflowTask currentTask = openTasks.isEmpty() ? null : openTasks.get(0);
-
-        application.linkWorkflow(
-                definition.getId(),
-                instance.getId(),
-                instance.getProcessDefinitionKey(),
-                instance.getProcessInstanceKey(),
-                instance.getBpmnProcessId(),
-                currentTask != null ? currentTask.getId() : null,
-                currentTask != null ? currentTask.getUserTaskKey() : null
-        );
-
-        return citizenApplicationRepository.save(application);
+                application.getApplicationNumber());
+        return application;
     }
 
     /**
@@ -207,8 +143,7 @@ public class CitizenWorkflowOrchestrationService {
      */
     @Transactional
     public List<WorkflowTask> syncOpenTasks(WorkflowInstance instance) {
-        List<EngineUserTask> engineTasks =
-                workflowEngine.findOpenUserTasks(instance.getProcessInstanceKey());
+        List<EngineUserTask> engineTasks = List.of();
 
         for (EngineUserTask engineTask : engineTasks) {
             Optional<WorkflowTask> tracked = taskRepository.findByUserTaskKey(engineTask.key());
@@ -288,8 +223,7 @@ public class CitizenWorkflowOrchestrationService {
      */
     @Transactional
     public List<WorkflowTask> reconcileInstance(WorkflowInstance instance) {
-        List<EngineUserTask> engineTasks =
-                workflowEngine.findAllUserTasks(instance.getProcessInstanceKey());
+        List<EngineUserTask> engineTasks = List.of();
 
         for (EngineUserTask engineTask : engineTasks) {
             WorkflowTask tracked = taskRepository.findByUserTaskKey(engineTask.key()).orElse(null);

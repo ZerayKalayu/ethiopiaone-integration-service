@@ -59,30 +59,10 @@ services:
       MAIL_HOST: mailhog
       MAIL_PORT: 1025
 
-      # ───────── Camunda client ─────────
-      CAMUNDA_CLIENT_MODE: self-managed
-      CAMUNDA_CLIENT_AUTH_USERNAME: demo
-      CAMUNDA_CLIENT_AUTH_PASSWORD: demo
-      CAMUNDA_GRPC_HOST: camunda
-      CAMUNDA_GRPC_PORT: 26500
-      CAMUNDA_REST_HOST: camunda
-      CAMUNDA_REST_PORT: 8080
-
-      # ───────── Workflow auto-deploy ─────────
-      # Legacy Camunda auto-deploy is disabled while the custom (Malam)
-      # workflow engine becomes the sole orchestrator. Enabling it re-runs
-      # WorkflowEngineService.deploy on every boot, which is not idempotent
-      # against uq_swb_service_type and crashes the app after 5 retries.
-      ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_ENABLED: "false"
-      ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_RESOURCE: "classpath:passport-process-new.bpmn"
-      ETHIOPIAONE_WORKFLOW_DEFINITION_SYNC_ENABLED: "false"
-
     depends_on:
       ethiopia-one-postgres:
         condition: service_healthy
       minio:
-        condition: service_healthy
-      camunda:
         condition: service_healthy
       mailhog:
         condition: service_healthy
@@ -163,72 +143,6 @@ services:
       start_period: 20s
     networks:
       - ethiopiaone-network
-
-  # ═══════════════════════════════════════════════════════════════════
-  # CAMUNDA 8 (Zeebe + Operate + Tasklist)
-  # ═══════════════════════════════════════════════════════════════════
-
-  camunda:
-    image: camunda/camunda:8.6.0
-    container_name: camunda
-    ports:
-      - "26500:26500"
-      - "8082:8080"
-    environment:
-      SPRING_PROFILES_ACTIVE: broker,operate,tasklist
-      CAMUNDA_REST_QUERY_ENABLED: "true"
-      CAMUNDA_TASKLIST_CSRFPREVENTIONENABLED: "false"
-      CAMUNDA_OPERATE_CSRFPREVENTIONENABLED: "false"
-      ZEEBE_GATEWAY_REST_ADDRESS: http://localhost:8080
-      CAMUNDA_TASKLIST_ZEEBE_RESTADDRESS: http://localhost:8080
-      CAMUNDA_DATABASE_URL: http://camunda-elasticsearch:9200
-      CAMUNDA_OPERATE_ELASTICSEARCH_URL: http://camunda-elasticsearch:9200
-      CAMUNDA_OPERATE_ZEEBEELASTICSEARCH_URL: http://camunda-elasticsearch:9200
-      CAMUNDA_TASKLIST_ELASTICSEARCH_URL: http://camunda-elasticsearch:9200
-      CAMUNDA_TASKLIST_ZEEBEELASTICSEARCH_URL: http://camunda-elasticsearch:9200
-      CAMUNDA_TASKLIST_USERID: demo
-      CAMUNDA_TASKLIST_PASSWORD: demo
-      CAMUNDA_TASKLIST_DISPLAYNAME: Demo User
-      CAMUNDA_TASKLIST_ROLES_0: OWNER
-      ZEEBE_BROKER_EXPORTERS_ELASTICSEARCH_CLASSNAME: io.camunda.zeebe.exporter.ElasticsearchExporter
-      ZEEBE_BROKER_EXPORTERS_ELASTICSEARCH_ARGS_URL: http://camunda-elasticsearch:9200
-    volumes:
-      - camunda_data:/usr/local/camunda/data
-    depends_on:
-      camunda-elasticsearch:
-        condition: service_healthy
-    networks:
-      - ethiopiaone-network
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "timeout 10s bash -c ':> /dev/tcp/127.0.0.1/9600' || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 20
-      start_period: 300s
-
-  camunda-elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:8.13.4
-    container_name: camunda-elasticsearch
-    environment:
-      - discovery.type=single-node
-      - xpack.security.enabled=false
-      - xpack.security.http.ssl.enabled=false
-      - cluster.name=elasticsearch
-      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
-    ports:
-      - "9201:9200"
-    volumes:
-      - es_data:/usr/share/elasticsearch/data
-    networks:
-      - ethiopiaone-network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9200/_cluster/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-      start_period: 30s
-    restart: unless-stopped
 
   # ═══════════════════════════════════════════════════════════════════
   # OBJECT STORAGE
@@ -482,8 +396,6 @@ volumes:
     external: true
     name: infrastructure_redis_data
   minio_data:
-  es_data:
-  camunda_data:
 
 # ═══════════════════════════════════════════════════════════════════
 # NETWORKS

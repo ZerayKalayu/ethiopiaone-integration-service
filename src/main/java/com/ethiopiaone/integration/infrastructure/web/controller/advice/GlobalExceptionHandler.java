@@ -132,6 +132,15 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.NOT_FOUND, ex.getMessage());
     }
 
+    @ExceptionHandler(LegacyEngineRetiredException.class)
+    public ResponseEntity<Map<String, Object>> handleLegacyEngineRetired(
+            LegacyEngineRetiredException ex) {
+        // The request is well-formed but targets a task owned by the retired
+        // Camunda mirror. 409 (not 500) so clients can tell "state conflict"
+        // apart from "server fault".
+        return error(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
     @ExceptionHandler(CatalogNotFoundException.class)
     public ResponseEntity<Map<String, Object>> handleCatalogNotFound(
             CatalogNotFoundException ex) {

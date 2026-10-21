@@ -29,7 +29,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Read-only query surface for the Atlas Tasklist (a Camunda Tasklist twin
+ * Read-only query surface for the Malam Tasklist (a Camunda Tasklist twin
  * over the custom engine): the published-processes list for the Processes
  * tab, and the enriched open-task worklist for the Tasks tab. No writes —
  * start/claim/complete stay on the existing engine endpoints.

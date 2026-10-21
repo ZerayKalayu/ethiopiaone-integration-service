@@ -11,10 +11,10 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Camunda-free twin of {@code SendApplicationEmailHandler}. Handles the
- * "send-email" service-task topic on the custom engine: reads process variables
- * (email, fullName, applicationNumber, serviceName) and the {@code emailType}
- * custom header from the BPMN, then sends the matching template via MailHog.
+ * Handles the "send-email" service-task topic on the custom engine: reads
+ * process variables (email, fullName, applicationNumber, serviceName) and the
+ * {@code emailType} custom header from the BPMN, then sends the matching
+ * template via MailHog.
  */
 @Slf4j
 @Component

@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * A running process instance on the Camunda engine, correlated to a
+ * A legacy workflow instance (Camunda-mirror record), correlated to a
  * citizen application via the businessKey (applicationNumber).
  */
 @Getter

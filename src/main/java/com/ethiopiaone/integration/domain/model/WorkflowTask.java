@@ -9,7 +9,7 @@ import java.util.UUID;
 
 /**
  * A user task belonging to a workflow instance. Mirrors the open/assigned
- * user tasks currently waiting on the Camunda engine.
+ * user tasks currently tracked by the legacy workflow mirror tables.
  */
 @Getter
 @Builder

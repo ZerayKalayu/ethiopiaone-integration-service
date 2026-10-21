@@ -3,7 +3,6 @@ package com.ethiopiaone.integration.application.service.workflow;
 import com.ethiopiaone.integration.application.port.out.PublicServiceRepository;
 import com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository;
 import com.ethiopiaone.integration.application.port.out.WorkflowDefinitionRepository;
-import com.ethiopiaone.integration.application.port.out.WorkflowEngine;
 import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,9 +38,7 @@ class WorkflowBindingServiceTest {
         return new WorkflowBindingService(
                 bindings,
                 mock(WorkflowDefinitionRepository.class),
-                mock(WorkflowEngine.class),
                 props,
-                mock(ProcessDefinitionMetadataService.class),
                 mock(PublicServiceRepository.class));
     }
 

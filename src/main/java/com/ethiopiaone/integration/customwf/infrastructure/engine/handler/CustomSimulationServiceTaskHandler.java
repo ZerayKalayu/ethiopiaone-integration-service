@@ -9,9 +9,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Camunda-free twin of {@code SimulationServiceTaskHandler}. Completes the same
- * simulated topics so existing processes can run on the custom engine without
- * any external integration (tax/bg checks pass, generators emit ids, ...).
+ * Completes the simulated service-task topics so demo processes can run on the
+ * custom engine without any external integration (tax/bg checks pass,
+ * generators emit ids, ...).
  */
 @Slf4j
 @Component

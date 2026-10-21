@@ -30,8 +30,8 @@ import java.util.Optional;
  * When a user task completes on the custom engine the application's
  * {@code applicationStatus} is NOT automatically advanced — the custom engine
  * only manages its own {@code CustomWfInstanceStatus}. This service mirrors the
- * domain-advancement logic from {@link WorkflowTaskService} (which handles the
- * Camunda path) so that custom-engine completions produce the same status
+ * domain-advancement logic from {@link WorkflowTaskService} (which owns the
+ * legacy task facade) so that custom-engine completions produce the same status
  * transitions on the citizen application.
  * <p>
  * Called from {@link com.ethiopiaone.integration.customwf.infrastructure.web.controller.CustomWorkflowController}
@@ -127,7 +127,7 @@ public class CustomWorkflowDomainAdvancementService {
         }
     }
 
-    // ---------- Normal forward advance (same as WorkflowTaskService.advanceDomainIfAllowed) ----------
+    // ---------- Normal forward advance ----------
 
     private void handleAdvance(
             String applicationNumber,

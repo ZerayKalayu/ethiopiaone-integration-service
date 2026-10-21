@@ -1,7 +1,6 @@
 package com.ethiopiaone.integration.application.service.workflow;
 
 import com.ethiopiaone.integration.application.port.out.CitizenApplicationRepository;
-import com.ethiopiaone.integration.application.port.out.WorkflowEngine;
 import com.ethiopiaone.integration.application.port.out.WorkflowInstanceRepository;
 import com.ethiopiaone.integration.application.port.out.WorkflowTaskRepository;
 import com.ethiopiaone.integration.application.service.CitizenApplicationService;
@@ -40,12 +39,11 @@ import static org.mockito.Mockito.when;
  * {@code /workflows/**} moved the engine token but left the citizen application
  * status (and any correction/rejection note) stale, because the custom branch
  * returned without the {@code advanceAfterCompletion} call that the legacy
- * branch performs via {@code advanceDomainIfAllowed}.
+ * branch used to perform.
  */
 @ExtendWith(MockitoExtension.class)
 class WorkflowTaskServiceCustomBridgeTest {
 
-    @Mock private WorkflowEngine workflowEngine;
     @Mock private WorkflowTaskRepository taskRepository;
     @Mock private WorkflowInstanceRepository instanceRepository;
     @Mock private CitizenApplicationRepository citizenApplicationRepository;

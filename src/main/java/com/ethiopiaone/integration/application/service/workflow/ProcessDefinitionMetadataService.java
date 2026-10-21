@@ -2,7 +2,7 @@ package com.ethiopiaone.integration.application.service.workflow;
 
 import com.ethiopiaone.integration.infrastructure.persistence.entity.ProcessDefinitionMetadataJpaEntity;
 import com.ethiopiaone.integration.infrastructure.persistence.repository.ProcessDefinitionMetadataJpaRepository;
-import com.ethiopiaone.integration.infrastructure.workflow.camunda.BpmnModelParser;
+import com.ethiopiaone.integration.infrastructure.workflow.parser.BpmnModelParser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;

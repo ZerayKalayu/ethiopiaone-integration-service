@@ -1,23 +1,15 @@
 package com.ethiopiaone.integration.application.service.workflow;
 
 import com.ethiopiaone.integration.application.port.out.CitizenApplicationRepository;
-import com.ethiopiaone.integration.application.port.out.WorkflowEngine;
 import com.ethiopiaone.integration.application.port.out.WorkflowInstanceRepository;
 import com.ethiopiaone.integration.application.port.out.WorkflowTaskRepository;
-import com.ethiopiaone.integration.application.service.CitizenApplicationService;
-import com.ethiopiaone.integration.domain.enums.WorkflowInstanceStatus;
 import com.ethiopiaone.integration.domain.enums.WorkflowTaskState;
 import com.ethiopiaone.integration.domain.exception.CitizenApplicationNotFoundException;
-import com.ethiopiaone.integration.domain.exception.DuplicateWorkflowStateException;
 import com.ethiopiaone.integration.domain.exception.InsufficientWorkflowRoleException;
-import com.ethiopiaone.integration.domain.exception.WorkflowInstanceNotFoundException;
+import com.ethiopiaone.integration.domain.exception.LegacyEngineRetiredException;
 import com.ethiopiaone.integration.domain.exception.WorkflowTaskNotFoundException;
 import com.ethiopiaone.integration.domain.model.CitizenApplication;
-import com.ethiopiaone.integration.domain.model.EngineIncident;
-import com.ethiopiaone.integration.domain.model.WorkflowInstance;
 import com.ethiopiaone.integration.domain.model.WorkflowTask;
-import com.ethiopiaone.integration.infrastructure.web.dto.workflow.AllowedTransition;
-import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowAction;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowTaskWorklistResponse;
 import com.ethiopiaone.integration.infrastructure.web.mapper.WorkflowWebMapper;
 import com.ethiopiaone.integration.customwf.domain.model.CustomWfInstance;
@@ -26,7 +18,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,17 +28,11 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class WorkflowTaskService {
 
-    private final WorkflowEngine workflowEngine;
     private final WorkflowTaskRepository taskRepository;
     private final WorkflowInstanceRepository instanceRepository;
     private final CitizenApplicationRepository citizenApplicationRepository;
-    private final CitizenApplicationService citizenApplicationService;
-    private final CitizenWorkflowOrchestrationService orchestrationService;
-    private final WorkflowTransitionService transitionService;
     private final WorkflowProperties workflowProperties;
     private final WorkflowWebMapper webMapper;
-    private final TaskNoteService taskNoteService;
-    private final com.ethiopiaone.integration.infrastructure.email.TaskNotificationService taskNotificationService;
     private final com.ethiopiaone.integration.customwf.application.port.out.CustomWfTaskRepository customTaskRepository;
     private final com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceRepository customInstanceRepository;
     private final com.ethiopiaone.integration.customwf.application.service.CustomWorkflowEngineService customEngine;
@@ -280,8 +265,7 @@ public class WorkflowTaskService {
         Optional<WorkflowTask> legacy = taskRepository.findByUserTaskKey(userTaskKey);
         if (legacy.isPresent()) {
             WorkflowTask task = legacy.get();
-            enforceRole(task, changedBy != null ? changedBy : assignee);
-            return claimTaskInternal(task, assignee);
+            throw new LegacyEngineRetiredException(task.getUserTaskKey(), task.getBusinessKey());
         }
 
         com.ethiopiaone.integration.customwf.domain.model.CustomWfTask customTask =
@@ -296,23 +280,7 @@ public class WorkflowTaskService {
         Optional<WorkflowTask> legacy = taskRepository.findByUserTaskKey(userTaskKey);
         if (legacy.isPresent()) {
             WorkflowTask task = legacy.get();
-            String actor = changedBy != null && !changedBy.isBlank()
-                    ? changedBy
-                    : task.getAssignee();
-            if (actor != null && !actor.isBlank()) {
-                enforceRole(task, actor);
-            }
-            Map<String, Object> enriched = ensureGatewayVariables(task.getElementId(), variables);
-            WorkflowTask completed = completeTaskInternal(task, enriched);
-            advanceDomainIfAllowed(
-                    task.getBusinessKey(),
-                    task.getElementId(),
-                    task.getCandidateGroups(),
-                    actor,
-                    null,
-                    enriched
-            );
-            return completed;
+            throw new LegacyEngineRetiredException(task.getUserTaskKey(), task.getBusinessKey());
         }
 
         com.ethiopiaone.integration.customwf.domain.model.CustomWfTask customTask =
@@ -325,10 +293,10 @@ public class WorkflowTaskService {
             enforceRole(toEphemeralTask(customTask), actor);
         }
         customEngine.completeTask(userTaskKey, variables);
-        // Engine-agnostic domain bridge: the custom engine moves its own token,
-        // so mirror the legacy advanceDomainIfAllowed path to keep the citizen
-        // application status and task notes in step (same pattern as
-        // citizenResubmit and CustomWorkflowController.completeTask).
+        // Domain bridge: the custom engine moves its own token, so carry the
+        // completion into the citizen application status and task notes via
+        // the shared advancement service (same pattern as citizenResubmit and
+        // CustomWorkflowController.completeTask).
         advanceCustomDomain(
                 businessKeyForTask(customTask),
                 customTask.elementId(),
@@ -347,8 +315,7 @@ public class WorkflowTaskService {
     ) {
         WorkflowTask legacyTask = findOpenLegacyTask(applicationNumber, elementId).orElse(null);
         if (legacyTask != null) {
-            enforceRole(legacyTask, changedBy != null ? changedBy : assignee);
-            return claimTaskInternal(legacyTask, assignee);
+            throw new LegacyEngineRetiredException(legacyTask.getUserTaskKey(), legacyTask.getBusinessKey());
         }
 
         com.ethiopiaone.integration.customwf.domain.model.CustomWfTask customTask =
@@ -370,8 +337,7 @@ public class WorkflowTaskService {
     ) {
         WorkflowTask legacyTask = findOpenLegacyTask(applicationNumber, elementId).orElse(null);
         if (legacyTask != null) {
-            return completeLegacyTaskByElement(
-                    legacyTask, variables, changedBy, comment, decision, correctionReason);
+            throw new LegacyEngineRetiredException(legacyTask.getUserTaskKey(), legacyTask.getBusinessKey());
         }
 
         com.ethiopiaone.integration.customwf.domain.model.CustomWfTask customTask =
@@ -392,185 +358,6 @@ public class WorkflowTaskService {
                 changedBy,
                 mergeNotesIntoVariables(variables, comment, correctionReason));
         return toEphemeralTask(customTaskRepository.findById(customTask.id()).orElse(customTask));
-    }
-
-    private WorkflowTask completeLegacyTaskByElement(
-            WorkflowTask task,
-            Map<String, Object> variables,
-            String changedBy,
-            String comment,
-            String decision,
-            String correctionReason
-    ) {
-        if (changedBy != null && !changedBy.isBlank()) {
-            enforceRole(task, changedBy);
-        }
-
-        if ("RETURN_FOR_CORRECTION".equalsIgnoreCase(decision)) {
-            return completeForCorrection(task, variables, changedBy, correctionReason);
-        }
-
-        if ("REJECT".equalsIgnoreCase(decision)) {
-            return completeForRejection(task, variables, changedBy, comment);
-        }
-
-        Map<String, Object> enriched = ensureGatewayVariables(task.getElementId(), variables);
-        WorkflowTask completed = completeTaskInternal(task, enriched);
-        advanceDomainIfAllowed(
-                task.getBusinessKey(),
-                task.getElementId(),
-                task.getCandidateGroups(),
-                changedBy,
-                comment,
-                enriched);
-        return completed;
-    }
-
-    /**
-     * Terminal rejection by an officer. Flips the element's rejection variable
-     * (the engine still walks through the BPMN correction loop) but marks the
-     * loop to end in rejection (rejectPermanently=true), moves the application
-     * to REJECTED and records a SYSTEM note so the thread documents the
-     * outcome regardless of what happens on the engine.
-     */
-    private WorkflowTask completeForRejection(
-            WorkflowTask task,
-            Map<String, Object> variables,
-            String changedBy,
-            String comment
-    ) {
-        String actor = changedBy != null && !changedBy.isBlank()
-                ? changedBy
-                : task.getAssignee();
-
-        String rejectionVar = rejectionVariableForElement(task.getElementId());
-        String gatewayTarget = returnGatewayTargetForElement(task.getElementId());
-
-        Map<String, Object> enriched = new java.util.LinkedHashMap<>(
-                variables != null ? variables : java.util.Map.of()
-        );
-        enriched.put(rejectionVar, false);
-        enriched.put("rejectPermanently", true);
-        enriched.put("returnTo", gatewayTarget);
-
-        citizenApplicationRepository.findByApplicationNumber(task.getBusinessKey())
-                .ifPresent(app -> {
-                    app.changeStatus(
-                            com.ethiopiaone.integration.domain.enums.ApplicationStatus.REJECTED,
-                            com.ethiopiaone.integration.domain.enums.WorkflowStep.SUBMISSION,
-                            com.ethiopiaone.integration.domain.enums.WorkflowOutcome.REJECTED,
-                            app.getAssignedAgency(),
-                            app.getAssignedRole(),
-                            app.getAssignedOfficer(),
-                            comment != null && !comment.isBlank()
-                                    ? comment : "Application rejected"
-                    );
-                    citizenApplicationRepository.save(app);
-                });
-
-        WorkflowTask completed = completeTaskInternal(task, enriched);
-
-        log.info("Application {} terminally rejected by {}", task.getBusinessKey(), actor);
-        return completed;
-    }
-
-    /**
-     * Handles an officer's decision to send the application back to the
-     * citizen for correction. Flips the element's rejection variable so the
-     * engine routes into the BPMN correction loop (Citizen_Resubmit), records
-     * a CORRECTION_REQUEST note, and moves the application to
-     * INFORMATION_REQUESTED. The ordinary terminal-reject transition is NOT
-     * applied here.
-     */
-    private WorkflowTask completeForCorrection(
-            WorkflowTask task,
-            Map<String, Object> variables,
-            String changedBy,
-            String correctionReason
-    ) {
-        String actor = changedBy != null && !changedBy.isBlank()
-                ? changedBy
-                : task.getAssignee();
-
-        String rejectionVar = rejectionVariableForElement(task.getElementId());
-        String returnStep = returnStepForElement(task.getElementId());
-        String gatewayTarget = returnGatewayTargetForElement(task.getElementId());
-
-        // Graceful terminal fallback: once the correction cap is reached the
-        // officer's "return for correction" decision degrades into a terminal
-        // rejection instead of throwing mid-transaction and leaving the task
-        // incomplete (recordCorrectionRequest would otherwise throw).
-        CitizenApplication existing = citizenApplicationRepository
-                .findByApplicationNumber(task.getBusinessKey())
-                .orElse(null);
-        if (existing != null
-                && existing.currentCorrectionCount() >= TaskNoteService.MAX_CORRECTION_RETURNS) {
-            log.warn("Application {} has reached the max of {} correction returns; "
-                            + "forcing terminal rejection by {}",
-                    task.getBusinessKey(), TaskNoteService.MAX_CORRECTION_RETURNS, actor);
-            return completeForRejection(task, variables, changedBy,
-                    "Maximum correction returns reached (" + TaskNoteService.MAX_CORRECTION_RETURNS
-                            + "); application rejected.");
-        }
-
-        Map<String, Object> enriched = new java.util.LinkedHashMap<>(
-                variables != null ? variables : java.util.Map.of()
-        );
-        enriched.put(rejectionVar, false);
-        enriched.put("returnTo", gatewayTarget);
-
-        com.ethiopiaone.integration.domain.enums.WorkflowStep returnStepEnum =
-                com.ethiopiaone.integration.domain.enums.WorkflowStep.valueOf(returnStep);
-
-        taskNoteService.recordCorrectionRequest(
-                task.getBusinessKey(),
-                task.getId(),
-                actor,
-                workflowProperties.resolveTaskRole(task.getElementId(), task.getCandidateGroups()),
-                correctionReason != null && !correctionReason.isBlank()
-                        ? correctionReason : "Information or document correction required",
-                returnStepEnum
-        );
-
-        citizenApplicationRepository.findByApplicationNumber(task.getBusinessKey())
-                .ifPresent(app -> taskNotificationService.notifyCorrectionRequested(
-                        task.getBusinessKey(),
-                        correctionReason,
-                        gatewayTarget,
-                        app.currentCorrectionCount(),
-                        TaskNoteService.MAX_CORRECTION_RETURNS
-                ));
-
-        WorkflowTask completed = completeTaskInternal(task, enriched);
-
-        log.info("Application {} returned for correction by {} to step {}",
-                task.getBusinessKey(), actor, gatewayTarget);
-
-        return completed;
-    }
-
-    private String rejectionVariableForElement(String elementId) {
-        return switch (elementId) {
-            case "Activity_0pay001" -> "paymentValid";
-            case "Activity_0l9am06" -> "approved";
-            default -> "docValid";
-        };
-    }
-
-    private String returnStepForElement(String elementId) {
-        return switch (elementId) {
-            case "Activity_0pay001" -> "PAYMENT";
-            case "Activity_0l9am06" -> "SUPERVISOR_REVIEW";
-            default -> "DOCUMENT_VERIFICATION";
-        };
-    }
-
-    private String returnGatewayTargetForElement(String elementId) {
-        return switch (elementId) {
-            case "Activity_0pay001" -> "PAYMENT";
-            case "Activity_0l9am06" -> "SUPERVISOR";
-            default -> "REVIEW";
-        };
     }
 
     /**
@@ -600,19 +387,7 @@ public class WorkflowTaskService {
 
         WorkflowTask legacyTask = findOpenLegacyTask(applicationNumber, "Citizen_Resubmit").orElse(null);
         if (legacyTask != null) {
-            taskNoteService.recordResubmission(
-                    applicationNumber,
-                    username,
-                    message,
-                    resubmitTargetStep(gatewayTarget)
-            );
-
-            WorkflowTask completed = completeTaskInternal(legacyTask, variables);
-
-            log.info("Application {} resubmitted by {} returning to {}",
-                    applicationNumber, username, gatewayTarget);
-
-            return completed;
+            throw new LegacyEngineRetiredException(legacyTask.getUserTaskKey(), legacyTask.getBusinessKey());
         }
 
         com.ethiopiaone.integration.customwf.domain.model.CustomWfTask customTask =
@@ -635,14 +410,6 @@ public class WorkflowTaskService {
                 applicationNumber, username, gatewayTarget);
 
         return toEphemeralTask(customTaskRepository.findById(customTask.id()).orElse(customTask));
-    }
-
-    private com.ethiopiaone.integration.domain.enums.WorkflowStep resubmitTargetStep(String gatewayTarget) {
-        return switch (gatewayTarget) {
-            case "PAYMENT" -> com.ethiopiaone.integration.domain.enums.WorkflowStep.PAYMENT;
-            case "SUPERVISOR" -> com.ethiopiaone.integration.domain.enums.WorkflowStep.SUPERVISOR_REVIEW;
-            default -> com.ethiopiaone.integration.domain.enums.WorkflowStep.DOCUMENT_VERIFICATION;
-        };
     }
 
     private String normalizeReturnTarget(String returnTo) {
@@ -680,216 +447,6 @@ public class WorkflowTaskService {
         }
     }
 
-    // --- shared internals: single place each side effect happens ---
-
-    /**
-     * Returns active incidents for a process instance.
-     */
-    public List<EngineIncident> getIncidents(long processInstanceKey) {
-        return workflowEngine.getIncidents(processInstanceKey);
-    }
-
-    /**
-     * Adopts an orphaned engine process instance into the local mirror.
-     * Creates the workflow_instance and syncs open tasks so they appear in
-     * the worklist. Ignores instances that are already tracked.
-     */
-    @Transactional
-    public WorkflowInstance adoptInstance(long processInstanceKey) {
-        Optional<WorkflowInstance> existing =
-                instanceRepository.findByProcessInstanceKey(processInstanceKey);
-        if (existing.isPresent()) {
-            log.info("Instance {} already tracked locally", processInstanceKey);
-            return existing.get();
-        }
-
-        Map<String, Object> variables = workflowEngine.getProcessInstanceVariables(processInstanceKey);
-        String businessKey = extractBusinessKey(variables);
-
-        List<com.ethiopiaone.integration.domain.model.EngineUserTask> engineTasks =
-                workflowEngine.findAllUserTasks(processInstanceKey);
-        String bpmnProcessId = engineTasks.isEmpty()
-                ? "process-passport-application"
-                : engineTasks.get(0).bpmnProcessId();
-
-        WorkflowInstance instance = instanceRepository.save(
-                WorkflowInstance.builder()
-                        .processInstanceKey(processInstanceKey)
-                        .bpmnProcessId(bpmnProcessId)
-                        .processDefinitionKey(0L)
-                        .businessKey(businessKey)
-                        .correlationId(UUID.randomUUID())
-                        .status(WorkflowInstanceStatus.ACTIVE)
-                        .variables(variables)
-                        .build()
-        );
-
-        log.info("Adopted instance {}: businessKey={}", processInstanceKey, businessKey);
-        orchestrationService.reconcileInstance(instance);
-        return instance;
-    }
-
-    private String extractBusinessKey(Map<String, Object> variables) {
-        Object bk = variables.get("applicationNumber");
-        if (bk != null) return bk.toString();
-        bk = variables.get("businessKey");
-        if (bk != null) return bk.toString();
-        return "UNKNOWN-" + UUID.randomUUID().toString().substring(0, 8);
-    }
-
-    /**
-     * Sets variables on a process instance and resolves all active incidents.
-     * Used to unstick a process that failed at a gateway due to missing variables.
-     */
-    @Transactional
-    public void resolveIncident(long processInstanceKey, Map<String, Object> variables) {
-        workflowEngine.setVariables(processInstanceKey, variables);
-        log.info("Set variables on process instance {}: {}", processInstanceKey, variables.keySet());
-
-        List<EngineIncident> incidents = workflowEngine.getIncidents(processInstanceKey);
-        for (EngineIncident incident : incidents) {
-            workflowEngine.resolveIncident(incident.incidentKey());
-            log.info("Resolved incident {} on process instance {}", incident.incidentKey(), processInstanceKey);
-        }
-
-        WorkflowInstance instance = instanceRepository.findByProcessInstanceKey(processInstanceKey)
-                .orElseThrow(() -> new WorkflowInstanceNotFoundException(processInstanceKey));
-
-        List<WorkflowTask> openTasks = orchestrationService.reconcileInstance(instance);
-        refreshApplicationCurrentTask(instance, openTasks);
-    }
-
-    // --- shared internals: single place each side effect happens ---
-
-    private WorkflowTask claimTaskInternal(WorkflowTask task, String assignee) {
-        workflowEngine.assignUserTask(task.getUserTaskKey(), assignee);
-
-        return taskRepository.save(copyWith(task)
-                .state(WorkflowTaskState.ASSIGNED)
-                .assignee(assignee)
-                .claimedAt(LocalDateTime.now())
-                .build());
-    }
-
-    private WorkflowTask completeTaskInternal(WorkflowTask task, Map<String, Object> variables) {
-        workflowEngine.completeUserTask(task.getUserTaskKey(), variables);
-
-        WorkflowTask completed = taskRepository.save(copyWith(task)
-                .state(WorkflowTaskState.COMPLETED)
-                .completedAt(LocalDateTime.now())
-                .build());
-
-        finishUpAfterCompletion(task.getProcessInstanceKey());
-        return completed;
-    }
-
-    /**
-     * After completing an engine task, mirrors any newly opened tasks, marks
-     * the instance completed when the process has no open tasks left, and
-     * refreshes the application's current task pointer.
-     */
-    private void finishUpAfterCompletion(Long processInstanceKey) {
-        WorkflowInstance instance = instanceRepository.findByProcessInstanceKey(processInstanceKey)
-                .orElseThrow(() -> new WorkflowInstanceNotFoundException(processInstanceKey));
-
-        List<WorkflowTask> openTasks = orchestrationService.syncOpenTasks(instance);
-        orchestrationService.completeInstanceIfFinished(instance);
-        refreshApplicationCurrentTask(instance, openTasks);
-    }
-
-    private void refreshApplicationCurrentTask(
-            WorkflowInstance instance,
-            List<WorkflowTask> openTasks
-    ) {
-        if (instance.getCitizenApplicationId() == null) {
-            return;
-        }
-
-        citizenApplicationRepository.findById(instance.getCitizenApplicationId())
-                .ifPresent(application -> {
-                    WorkflowTask current = openTasks.isEmpty() ? null : openTasks.get(0);
-                    application.updateCurrentTask(
-                            current != null ? current.getId() : null,
-                            current != null ? current.getUserTaskKey() : null
-                    );
-                    citizenApplicationRepository.save(application);
-                });
-    }
-
-    /**
-     * Applies the internal WorkflowStep transition mapped to the completed
-     * user task element, when the application is in a state where the
-     * transition is allowed. Task completion itself is never rolled back.
-     */
-    private void advanceDomainIfAllowed(
-            String applicationNumber,
-            String elementId,
-            List<String> candidateGroups,
-            String changedBy,
-            String comment,
-            Map<String, Object> variables
-    ) {
-        Optional<WorkflowAction> action = workflowProperties.resolveAction(elementId, variables);
-        if (action.isEmpty()) {
-            // Processes authored in the Atlas Workflow Modeler generate their
-            // own element ids (e.g. UserTask_1) that are not in the
-            // task-element-ids config, so fall back to inferring the action
-            // from the task's candidate groups before giving up.
-            String csv = candidateGroups != null && !candidateGroups.isEmpty()
-                    ? String.join(",", candidateGroups)
-                    : null;
-            action = workflowProperties.resolveActionByRole(csv, variables);
-            if (action.isPresent()) {
-                log.info("Element '{}' is not in task-element-ids; inferred action {} "
-                                + "from candidate groups '{}'",
-                        elementId, action.get(), csv);
-            }
-        }
-        if (action.isEmpty()) {
-            log.debug("No WorkflowAction mapped for element '{}' (candidate groups {}); "
-                            + "application status unchanged",
-                    elementId, candidateGroups);
-            return;
-        }
-
-        CitizenApplication application = citizenApplicationRepository
-                .findByApplicationNumber(applicationNumber)
-                .orElseThrow(() -> new CitizenApplicationNotFoundException(applicationNumber));
-
-        try {
-            AllowedTransition transition = transitionService.getTransition(
-                    application.getApplicationStatus(),
-                    application.getCurrentWorkflowStep(),
-                    action.get()
-            );
-
-            citizenApplicationService.changeStatus(
-                    application.getId(),
-                    transition.nextStatus(),
-                    transition.nextStep(),
-                    transition.outcome(),
-                    changedBy != null ? changedBy : "system",
-                    application.getAssignedAgency(),
-                    application.getAssignedRole(),
-                    application.getAssignedOfficer(),
-                    comment
-            );
-
-            log.info("Advanced application {}: {} -> {} at step {}",
-                    applicationNumber,
-                    action.get(),
-                    transition.nextStatus(),
-                    transition.nextStep());
-        } catch (IllegalArgumentException | DuplicateWorkflowStateException ex) {
-            log.warn("Task '{}' completed but application {} stays at {}/{}: {}",
-                    elementId,
-                    applicationNumber,
-                    application.getApplicationStatus(),
-                    application.getCurrentWorkflowStep(),
-                    ex.getMessage());
-        }
-    }
-
     /**
      * Resolves an open legacy (Camunda-mirror) task for the application's
      * process instance and element, if any. Returns empty when the application
@@ -923,8 +480,8 @@ public class WorkflowTaskService {
     }
 
     /**
-     * Engine-agnostic domain bridge for custom-engine completions, mirroring
-     * {@link #advanceDomainIfAllowed}. The custom engine owns its own token
+     * Engine-agnostic domain bridge for custom-engine completions. The custom
+     * engine owns its own token
      * movement, so without this call a task completed through the façade would
      * leave the citizen application status and correction/rejection notes stale
      * (the bug fixed here). Runs in the caller's transaction so the engine
@@ -950,7 +507,7 @@ public class WorkflowTaskService {
      * Copies the completion variables and folds the façade's standalone
      * {@code comment} / {@code correctionReason} arguments in as bridge
      * variables, so {@link CustomWorkflowDomainAdvancementService} records the
-     * same note text the legacy path would. Existing keys are preserved.
+     * officer's wording as the note text. Existing keys are preserved.
      */
     private Map<String, Object> mergeNotesIntoVariables(
             Map<String, Object> variables,
@@ -1015,23 +572,6 @@ public class WorkflowTaskService {
         };
     }
 
-    private WorkflowTask.WorkflowTaskBuilder copyWith(WorkflowTask task) {
-        return WorkflowTask.builder()
-                .id(task.getId())
-                .userTaskKey(task.getUserTaskKey())
-                .processInstanceKey(task.getProcessInstanceKey())
-                .elementId(task.getElementId())
-                .taskName(task.getTaskName())
-                .businessKey(task.getBusinessKey())
-                .assignee(task.getAssignee())
-                .requiredRole(task.getRequiredRole())
-                .candidateGroups(task.getCandidateGroups())
-                .state(task.getState())
-                .createdAt(task.getCreatedAt())
-                .claimedAt(task.getClaimedAt())
-                .completedAt(task.getCompletedAt());
-    }
-
     /**
      * Enforces that the caller holds a role allowed to act on the task.
      * Considers the full candidate group set when present, otherwise the
@@ -1053,35 +593,4 @@ public class WorkflowTaskService {
         }
     }
 
-    /**
-     * Ensures the variables required by BPMN exclusive gateways are present
-     * before completing a user task. Without these, the engine gateway will
-     * throw an incident because the condition expression cannot be evaluated.
-     *
-     * <ul>
-     *   <li>{@code Activity_1272mt7} (Review Documents) → {@code docValid}</li>
-     *   <li>{@code Activity_0pay001} (Verify Payment)   → {@code paymentValid}</li>
-     *   <li>{@code Activity_0l9am06} (Approve)           → {@code approved}</li>
-     * </ul>
-     */
-    private Map<String, Object> ensureGatewayVariables(
-            String elementId,
-            Map<String, Object> variables
-    ) {
-        Map<String, Object> enriched = new java.util.LinkedHashMap<>(
-                variables != null ? variables : java.util.Map.of()
-        );
-
-        switch (elementId) {
-            case "Activity_1272mt7" ->
-                    enriched.putIfAbsent("docValid", true);
-            case "Activity_0pay001" ->
-                    enriched.putIfAbsent("paymentValid", true);
-            case "Activity_0l9am06" ->
-                    enriched.putIfAbsent("approved", true);
-            default -> { }
-        }
-
-        return enriched;
-    }
 }

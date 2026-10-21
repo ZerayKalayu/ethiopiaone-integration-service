@@ -3,28 +3,24 @@ package com.ethiopiaone.integration.application.service.workflow;
 import com.ethiopiaone.integration.application.port.out.PublicServiceRepository;
 import com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository;
 import com.ethiopiaone.integration.application.port.out.WorkflowDefinitionRepository;
-import com.ethiopiaone.integration.application.port.out.WorkflowEngine;
 import com.ethiopiaone.integration.customwf.domain.exception.CustomWorkflowException;
 import com.ethiopiaone.integration.domain.model.CitizenApplication;
-import com.ethiopiaone.integration.domain.model.DeployedWorkflowDefinition;
 import com.ethiopiaone.integration.domain.model.PublicService;
 import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
 import com.ethiopiaone.integration.domain.model.WorkflowDefinition;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 
-import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Resolves the Camunda BPMN process that handles a citizen service and keeps
- * the {@code service_workflow_binding} table in sync with deployed definitions.
- * One service -> one process.
+ * Resolves the Malam (custom) BPMN process that handles a citizen service and
+ * keeps the {@code service_workflow_binding} table in sync with deployed
+ * definitions. One service -> one process.
  */
 @Slf4j
 @Service
@@ -33,9 +29,7 @@ public class WorkflowBindingService {
 
     private final ServiceWorkflowBindingRepository bindingRepository;
     private final WorkflowDefinitionRepository definitionRepository;
-    private final WorkflowEngine workflowEngine;
     private final WorkflowProperties workflowProperties;
-    private final ProcessDefinitionMetadataService processDefinitionMetadataService;
     private final PublicServiceRepository serviceRepository;
 
     /**
@@ -66,10 +60,9 @@ public class WorkflowBindingService {
 
     /**
      * Resolves the latest deployed definition for the application's service,
-     * falling back from serviceId to serviceCategory. If the process is bound
-     * but not yet deployed and a BPMN resource is available on the classpath,
-     * it is auto-deployed (standard practice is a business analyst deploying
-     * via Camunda Modeler; auto-deploy only helps for bundled resources).
+     * falling back from serviceId to serviceCategory. Definitions are deployed
+     * through the package publish flow (modeler -> {@code /api/v1/packages});
+     * there is no classpath auto-deploy anymore.
      */
     public Optional<WorkflowDefinition> resolveDefinition(CitizenApplication application) {
         Optional<ServiceWorkflowBinding> binding = resolveBinding(application);
@@ -85,9 +78,6 @@ public class WorkflowBindingService {
         Optional<WorkflowDefinition> deployed =
                 definitionRepository.findLatestByBpmnProcessId(bound.getBpmnProcessId());
 
-        if (deployed.isEmpty()) {
-            deployed = autoDeployIfResourceAvailable(bound);
-        }
 
         deployed.ifPresent(definition -> refreshProcessDefinitionKey(bound, definition));
         return deployed;
@@ -155,7 +145,7 @@ public class WorkflowBindingService {
      * fire for the first time.</p>
      *
      * <p>Everything else about an existing row is preserved: name, category,
-     * service type, prior Camunda definition key and lifecycle status all
+     * service type, prior definition key and lifecycle status all
      * survive, because the 21 legacy rows are exactly what this endpoint is
      * expected to repoint rather than replace. A brand-new row takes its name
      * from the catalog and defaults to active/ACTIVE, mirroring {@link #bind}.</p>
@@ -238,56 +228,9 @@ public class WorkflowBindingService {
         bindingRepository.deleteById(id);
     }
 
-    private Optional<WorkflowDefinition> autoDeployIfResourceAvailable(ServiceWorkflowBinding bound) {
-        String resource = findResource(bound.getBpmnProcessId());
-        if (resource == null) {
-            log.warn("Process '{}' is bound for service '{}' but not deployed and no " +
-                            "BPMN resource is available; a business analyst must deploy it",
-                    bound.getBpmnProcessId(), bound.getServiceId());
-            return Optional.empty();
-        }
 
-        ClassPathResource classPathResource = new ClassPathResource(resource);
-        if (!classPathResource.exists()) {
-            log.warn("Configured BPMN resource '{}' not found on classpath; skipping auto-deploy",
-                    resource);
-            return Optional.empty();
-        }
 
-        try (var in = classPathResource.getInputStream()) {
-            byte[] bpmnBytes = in.readAllBytes();
-            String fileName = resource.substring(resource.lastIndexOf('/') + 1);
-            DeployedWorkflowDefinition deployed =
-                    workflowEngine.deploy(bpmnBytes, fileName);
-            WorkflowDefinition definition = definitionRepository.findByProcessDefinitionKey(deployed.processDefinitionKey())
-                    .or(() -> Optional.ofNullable(persist(deployed)))
-                    .orElse(null);
-            if (definition != null) {
-                processDefinitionMetadataService.register(
-                        bpmnBytes,
-                        deployed.bpmnProcessId(),
-                        deployed.processDefinitionKey(),
-                        deployed.version(),
-                        fileName,
-                        null
-                );
-            }
-            return Optional.ofNullable(definition);
-        } catch (IOException ex) {
-            log.warn("Could not auto-deploy BPMN resource '{}': {}", resource, ex.getMessage());
-            return Optional.empty();
-        }
-    }
 
-    private WorkflowDefinition persist(DeployedWorkflowDefinition deployed) {
-        WorkflowDefinition definition = WorkflowDefinition.builder()
-                .bpmnProcessId(deployed.bpmnProcessId())
-                .processDefinitionKey(deployed.processDefinitionKey())
-                .version(deployed.version())
-                .resourceName(deployed.resourceName())
-                .build();
-        return definitionRepository.save(definition);
-    }
 
     private void refreshProcessDefinitionKey(ServiceWorkflowBinding bound, WorkflowDefinition definition) {
         if (bound.getProcessDefinitionKey() == null
@@ -310,12 +253,5 @@ public class WorkflowBindingService {
         }
     }
 
-    private String findResource(String bpmnProcessId) {
-        return workflowProperties.getProcessDefinitions().stream()
-                .filter(p -> bpmnProcessId.equals(p.getBpmnProcessId()))
-                .map(WorkflowProperties.ProcessDefinition::getResource)
-                .filter(r -> r != null && !r.isBlank())
-                .findFirst()
-                .orElseGet(() -> workflowProperties.getAutoDeployResource());
-    }
+
 }

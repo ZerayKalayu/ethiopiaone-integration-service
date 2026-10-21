@@ -5,15 +5,15 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Stops Camunda's {@code jackson-module-scala} from hijacking Hibernate's JSONB
- * mapper.
+ * Stops {@code jackson-module-scala} from hijacking Hibernate's JSONB mapper.
  *
  * <p>Hibernate 6's default {@code JacksonJsonFormatMapper} builds its
  * {@code ObjectMapper} with {@code findAndRegisterModules()}, which scans
  * {@code META-INF/services/com.fasterxml.jackson.databind.Module}. Because
- * {@code io.camunda:spring-boot-starter-camunda-sdk} drags in
- * {@code jackson-module-scala_2.13} plus {@code scala-library}, that scan
- * registers the Scala module. Its effect is easy to under-estimate: only
+ * {@code org.camunda.feel:feel-engine} (the FEEL expression engine behind the
+ * custom DMN kernel, deliberately retained after the Camunda/Zeebe removal)
+ * drags in {@code jackson-module-scala_2.13} plus {@code scala-library}, that
+ * scan registers the Scala module. Its effect is easy to under-estimate: only
  * <em>nested</em> objects are affected, so the column's own root value still
  * deserializes to a {@code java.util.LinkedHashMap} and a shallow
  * {@code (Map<String, Object>)} cast appears to work. One level deeper, however,

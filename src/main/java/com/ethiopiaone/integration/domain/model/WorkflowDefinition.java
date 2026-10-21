@@ -6,7 +6,7 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 /**
- * A deployed BPMN definition (process) on the Camunda engine.
+ * A deployed BPMN definition (process) recorded in the legacy mirror.
  * Mirror of the engine's process definition metadata.
  */
 @Getter

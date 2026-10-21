@@ -56,18 +56,6 @@ eureka:
     service-url:
       defaultZone: http://discovery-server:8761/eureka/
 
-camunda:
-  client:
-    mode: self-managed
-    auth:
-      method: basic
-      username: ${CAMUNDA_CLIENT_AUTH_USERNAME:demo}
-      password: ${CAMUNDA_CLIENT_AUTH_PASSWORD:demo}
-    zeebe:
-      grpc-address: http://${CAMUNDA_GRPC_HOST:camunda}:${CAMUNDA_GRPC_PORT:26500}
-      rest-address: http://${CAMUNDA_REST_HOST:camunda}:${CAMUNDA_REST_PORT:8080}
-      prefer-rest-over-grpc: false
-
 management:
   endpoint:
     env:
@@ -82,4 +70,3 @@ logging:
     feign: WARN
     org.apache.hc.client5.http.wire: WARN
     org.apache.hc.client5.http.headers: WARN
-    io.camunda: WARN

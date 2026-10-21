@@ -41,7 +41,7 @@ import java.util.Map;
 
 /**
  * REST root for the custom workflow engine. All routes are namespaced under
- * /api/v1/custom-workflows/** so they never collide with the Camunda-backed
+ * /api/v1/custom-workflows/** so they never collide with the legacy
  * /api/v1/workflows/** endpoints.
  */
 @Slf4j

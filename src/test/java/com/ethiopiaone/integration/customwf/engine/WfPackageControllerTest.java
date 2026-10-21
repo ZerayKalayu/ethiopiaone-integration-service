@@ -1,8 +1,6 @@
 package com.ethiopiaone.integration.customwf.engine;
 
 import com.ethiopiaone.integration.application.port.out.WorkflowDefinitionRepository;
-import com.ethiopiaone.integration.application.port.out.WorkflowEngine;
-import com.ethiopiaone.integration.application.service.workflow.ProcessDefinitionMetadataService;
 import com.ethiopiaone.integration.application.service.workflow.WorkflowBindingService;
 import com.ethiopiaone.integration.application.service.workflow.WorkflowProperties;
 import com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceRepository;
@@ -123,9 +121,7 @@ class WfPackageControllerTest {
                 new WfPackageController(service, new WorkflowBindingService(
                         serviceBindings,
                         Mockito.mock(WorkflowDefinitionRepository.class),
-                        Mockito.mock(WorkflowEngine.class),
                         new WorkflowProperties(),
-                        Mockito.mock(ProcessDefinitionMetadataService.class),
                         catalogServices),
                         json),
                 new com.ethiopiaone.integration.customwf.infrastructure.web.controller.FormDefinitionController(

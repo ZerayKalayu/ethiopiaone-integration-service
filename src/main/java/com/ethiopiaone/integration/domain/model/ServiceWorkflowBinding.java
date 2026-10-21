@@ -6,8 +6,8 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 /**
- * Binds a citizen service (citizen_applications.service_id) to the Camunda
- * BPMN process that handles its workflow. One service -> one process.
+ * Binds a citizen service (citizen_applications.service_id) to the BPMN
+ * process that handles its workflow. One service -> one process.
  */
 @Getter
 @Builder(toBuilder = true)

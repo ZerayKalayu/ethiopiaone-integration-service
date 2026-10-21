@@ -5,14 +5,6 @@ spring:
   application:
     name: ethiopiaone-integration-service
 
-  autoconfigure:
-    # The custom CamundaClientConfig provides the ZeebeClient bean (basic auth,
-    # grpc+rest addresses). Exclude the Camunda Spring SDK's auto-configuration
-    # (which would otherwise also register a 'zeebeClient' bean -> overriding
-    # conflict since bean overriding is disabled by default).
-    exclude:
-      - io.camunda.zeebe.spring.client.configuration.CamundaAutoConfiguration
-
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:service_integration_db}
     username: ${DB_USERNAME:postgres}
@@ -151,25 +143,6 @@ integration:
   simulation:
     default-mode: AUTO_APPROVE
 
-# ── Camunda / Zeebe client ────────────────────────────────────────────────────
-# These must have defaults here, not only in application-docker.yml: the ZeebeClient
-# bean is built unconditionally, so a plain `mvn test` or local run (no docker
-# profile active) fails to start with an unresolvable placeholder otherwise.
-# The client connects lazily, so the gateway only needs to be reachable when a
-# command is actually sent.
-camunda:
-  client:
-    mode: self-managed
-    auth:
-      method: basic
-      username: ${CAMUNDA_CLIENT_AUTH_USERNAME:demo}
-      password: ${CAMUNDA_CLIENT_AUTH_PASSWORD:demo}
-    zeebe:
-      # Host-run defaults: Camunda's REST port is published on 8082, gRPC on 26500.
-      grpc-address: http://${CAMUNDA_GRPC_HOST:localhost}:${CAMUNDA_GRPC_PORT:26500}
-      rest-address: http://${CAMUNDA_REST_HOST:localhost}:${CAMUNDA_REST_PORT:8082}
-      prefer-rest-over-grpc: false
-
 # ── JWT (local password authentication) ───────────────────────────────────────
 app:
   cors:
@@ -190,21 +163,10 @@ app:
 
 
 # ── Workflow orchestration ────────────────────────────────────────────────────
-# Maps citizen services to Camunda BPMN processes, and BPMN user task
-# element IDs to the internal WorkflowAction they drive.
+# Maps citizen services to BPMN processes, and BPMN user task element IDs to
+# the internal WorkflowAction they drive.
 ethiopiaone:
   workflow:
-    auto-deploy-enabled: ${ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_ENABLED:false}
-    # When true (default) an application with no matching active custom-engine
-    # definition falls back to the legacy Camunda/Zeebe path. Set false to make
-    # the Malam engine the only orchestrator. Default preserves current behaviour.
-    legacy-camunda-enabled: ${ETHIOPIAONE_WORKFLOW_LEGACY_CAMUNDA_ENABLED:true}
-    auto-deploy-resource: ${ETHIOPIAONE_WORKFLOW_AUTO_DEPLOY_RESOURCE:classpath:passport-process-new.bpmn}
-    auto-deploy-resources:
-      - classpath:passport-process-new.bpmn
-      - classpath:business-registration.bpmn
-      - classpath:business-registration-eligibility.dmn
-      - classpath:Passport_Service_Fee.dmn
     process-definitions:
       - service-category: Immigration
         bpmn-process-id: process-passport-application
@@ -744,22 +706,6 @@ ethiopiaone:
               - key: supportingReference
                 label: Supporting Reference
                 type: TEXT
-    job-workers:
-      - job-type: send-email
-        max-jobs-active: 5
-      - job-type: app-validator
-      - job-type: sole-prop-processor
-      - job-type: corp-processor
-      - job-type: partnership-processor
-      - job-type: tax-checker
-      - job-type: bg-checker
-      - job-type: cert-generator
-      - job-type: registry-api
-      - job-type: doc-generator
-      - job-type: tax-intake
-      - job-type: tax-assessor
-      - job-type: tax-review
-      - job-type: tax-payment
     task-element-ids:
       Activity_1ackfqe: MARK_RECEIVED   # Receive Application
       Activity_1272mt7: VERIFY_DOCUMENTS # Review Documents
@@ -775,19 +721,6 @@ ethiopiaone:
       Activity_1272mt7: REVIEWER
       Activity_0pay001: PAYMENT_OFFICER
       Activity_0l9am06: SUPERVISOR
-    # Auto-capture of process definitions deployed to the engine externally
-    # (e.g. by a client via Camunda Operate / Modeler). When enabled, a
-    # @Scheduled job polls the Camunda REST API and mirrors new definitions
-    # into workflow_definition + metadata, optionally auto-binding them to a
-    # service so citizens can trigger them. A manual POST
-    # /api/v1/workflows/definitions/sync works regardless of the enabled flag.
-    definition-sync:
-      enabled: ${ETHIOPIAONE_WORKFLOW_DEFINITION_SYNC_ENABLED:false}
-      interval-ms: ${ETHIOPIAONE_WORKFLOW_DEFINITION_SYNC_INTERVAL_MS:60000}
-      auto-bind: ${ETHIOPIAONE_WORKFLOW_DEFINITION_SYNC_AUTO_BIND:true}
-      base-url: ${CAMUNDA_REST_URL:http://camunda:8080}
-      username: ${CAMUNDA_CLIENT_AUTH_USERNAME:demo}
-      password: ${CAMUNDA_CLIENT_AUTH_PASSWORD:demo}
     # user-workflow-roles is now DB-backed (user_workflow_roles table via V19).
     # YAML fallback kept for emergency use — DB is primary source of truth.
     user-workflow-roles:
