@@ -83,7 +83,7 @@ public class CitizenApplicationDocumentController {
         accessGuard.assertCanRead(app);
 
         List<UploadedDocument> documents =
-                manageDocumentService.getByApplication(app.getApplicationId());
+                manageDocumentService.getByApplication(app.getId());
         return ResponseEntity.ok(documents);
     }
 
@@ -159,7 +159,7 @@ public class CitizenApplicationDocumentController {
             return;
         }
         CitizenApplication app = citizenApplicationRepository
-                .findByApplicationId(applicationId)
+                .findById(applicationId)
                 .orElseThrow(() -> new CitizenApplicationNotFoundException(applicationId));
         accessGuard.assertCanRead(app);
     }

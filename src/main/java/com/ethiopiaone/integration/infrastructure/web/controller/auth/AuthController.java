@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
@@ -118,6 +119,16 @@ public class AuthController {
         return ResponseEntity.ok(Map.of("success", true, "message", "Password changed successfully."));
     }
 
+    /**
+     * Sets a new password for a user without asking for the old one.
+     *
+     * <p>SUPER_ADMIN only: this is the operator's "forgot the password" path,
+     * and without the guard any authenticated principal could take over any
+     * account, including the admin's own. A user changing their own password
+     * uses {@code /change-password}, which takes the subject from the token
+     * and requires the current password.</p>
+     */
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PostMapping("/reset-password")
     public ResponseEntity<?> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
         String storedHash = roleService.getPasswordHash(request.username());

@@ -172,7 +172,7 @@ public class CitizenApplicationService {
 
                 com.ethiopiaone.integration.domain.model.UploadedDocument doc =
                         new com.ethiopiaone.integration.domain.model.UploadedDocument(
-                                ref.id(),
+                                ref.id() != null ? ref.id() : java.util.UUID.randomUUID(),
                                 application.getApplicationId(),
                                 ref.originalFileName(),
                                 ref.contentType(),

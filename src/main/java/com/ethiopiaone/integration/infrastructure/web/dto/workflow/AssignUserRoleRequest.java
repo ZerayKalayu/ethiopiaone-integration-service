@@ -11,6 +11,13 @@ public record AssignUserRoleRequest(
 
         String displayName,
 
-        String email
+        String email,
+
+        /**
+         * The user's password, in plain text. Required only when the username
+         * does not exist yet - adding a role to an existing user reuses the
+         * hash already on their rows unless a new password is supplied here.
+         */
+        String password
 ) {
 }

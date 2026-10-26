@@ -16,10 +16,22 @@ public class MinioConfig {
 
     @Bean
     public MinioClient minioClient() {
-        log.info("Connecting to MinIO at: {}", properties.getEndpoint());
+        log.info("Connecting to MinIO at: {} (region {})", properties.getEndpoint(), properties.getRegion());
         return MinioClient.builder()
                 .endpoint(properties.getEndpoint())
                 .credentials(properties.getAccessKey(), properties.getSecretKey())
+                .region(properties.getRegion())
+                .build();
+    }
+
+    @Bean
+    public MinioClient minioPublicClient() {
+        String publicEndpoint = properties.getPublicEndpoint();
+        log.info("Connecting to MinIO (public) at: {} (region {})", publicEndpoint, properties.getRegion());
+        return MinioClient.builder()
+                .endpoint(publicEndpoint)
+                .credentials(properties.getAccessKey(), properties.getSecretKey())
+                .region(properties.getRegion())
                 .build();
     }
 }

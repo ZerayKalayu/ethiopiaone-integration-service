@@ -191,7 +191,7 @@ docker compose up -d ethiopia-one-postgres mailhog redis minio
 # 1. Login
 TOKEN=$(curl -s -X POST http://localhost:8084/api/v1/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"Passw0rd!"}' | jq -r .token)
+  -d '{"username":"admin","password":"123456"}' | jq -r .token)
 
 # 2. Submit
 curl -X POST http://localhost:8084/api/v1/citizen-applications/submit \
@@ -214,7 +214,7 @@ curl -X POST http://localhost:8084/api/v1/citizen-applications/submit \
 
 ## Database
 
-20 Flyway migrations manage the schema:
+51 Flyway migrations manage the schema:
 
 | Migration | Description |
 |-----------|-------------|
@@ -225,6 +225,7 @@ curl -X POST http://localhost:8084/api/v1/citizen-applications/submit \
 | V18 | Required role column on workflow tasks |
 | V19 | User workflow roles (DB-backed, replaces YAML config) |
 | V20 | Password hash column for JWT authentication |
+| V51 | Repair corrupted password hashes for seeded users |
 
 ## Project Structure
 

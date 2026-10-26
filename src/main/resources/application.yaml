@@ -107,6 +107,13 @@ spring:
 # ── MinIO Object Storage ──────────────────────────────────────────────────────
 minio:
   endpoint:   http://${MINIO_HOST:localhost}:${MINIO_PORT:9000}
+  # Host the BROWSER uses to reach the S3 API. Presigned URLs are signed for
+  # this host, so it must be reachable from the user's machine (port 9000),
+  # NOT the console SPA (9001) and NOT the in-container alias (minio:9000).
+  public-endpoint: http://${MINIO_PUBLIC_HOST:localhost}:${MINIO_PUBLIC_PORT:9000}
+  # Explicit region: MinIO is single-region, and naming it avoids a
+  # GetBucketLocation round-trip while presigning (which fails offline).
+  region: ${MINIO_REGION:us-east-1}
   access-key: ${MINIO_ACCESS_KEY:minioadmin}
   secret-key: ${MINIO_SECRET_KEY:minioadmin}
   bucket:

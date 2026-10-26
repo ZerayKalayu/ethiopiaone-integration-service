@@ -34,10 +34,10 @@ public class CitizenApplicationPersistenceMapper {
                 "houseNumber",      nullSafe(a.houseNumber())
         );
 
-        List<Map<String, Object>> docs = domain.getUploadedDocuments()
+        List<Map<String, Object>> docs = (domain.getUploadedDocuments() == null ? List.<UploadedDocumentRef>of() : domain.getUploadedDocuments())
                 .stream()
                 .map(d -> Map.<String, Object>of(
-                        "id",               d.id().toString(),
+                        "id",               d.id() != null ? d.id().toString() : java.util.UUID.randomUUID().toString(),
                         "originalFileName", d.originalFileName(),
                         "contentType",      d.contentType(),
                         "size",             d.size(),
@@ -111,13 +111,13 @@ public class CitizenApplicationPersistenceMapper {
                 (String) ai.get("houseNumber")
         );
 
-        List<UploadedDocumentRef> docs = entity.getUploadedDocuments()
+        List<UploadedDocumentRef> docs = (entity.getUploadedDocuments() == null ? List.<Map<String, Object>>of() : entity.getUploadedDocuments())
                 .stream()
                 .map(d -> new UploadedDocumentRef(
-                        UUID.fromString((String) d.get("id")),
+                        d.get("id") != null ? UUID.fromString((String) d.get("id")) : java.util.UUID.randomUUID(),
                         (String) d.get("originalFileName"),
                         (String) d.get("contentType"),
-                        ((Number) d.get("size")).longValue(),
+                        d.get("size") instanceof Number ? ((Number) d.get("size")).longValue() : 0L,
                         (String) d.get("storageUrl")
                 ))
                 .toList();

@@ -46,6 +46,10 @@ spring:
 # ── MinIO — Docker container name instead of localhost ────────────────────────
 minio:
   endpoint: http://minio:9000
+  # The browser reaches the S3 API on the published host port 9000 (the
+  # console SPA on 9001 is not an S3 endpoint and cannot serve PUTs).
+  public-endpoint: http://localhost:9000
+  region: us-east-1
   access-key: minioadmin
   secret-key: minioadmin
   bucket:

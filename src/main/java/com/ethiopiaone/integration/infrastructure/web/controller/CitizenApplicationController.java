@@ -15,6 +15,7 @@ import com.ethiopiaone.integration.domain.model.ApplicantInfo;
 import com.ethiopiaone.integration.domain.model.CitizenApplication;
 import com.ethiopiaone.integration.domain.model.UploadedDocument;
 import com.ethiopiaone.integration.domain.model.UploadedDocumentRef;
+import com.ethiopiaone.integration.infrastructure.storage.MinioStorageService;
 import com.ethiopiaone.integration.infrastructure.web.dto.citizenapp.*;
 import com.ethiopiaone.integration.infrastructure.web.mapper.CitizenApplicationWebMapper;
 
@@ -38,6 +39,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -51,7 +54,7 @@ public class CitizenApplicationController {
     private final CitizenApplicationValidationService validationService;
     private final CitizenApplicationService citizenApplicationService;
     private final ApplicationCallbackService callbackService;
-    //private final MinioStorageService minioService;
+    private final MinioStorageService minioService;
     private final ManageDocumentService manageDocumentService;
     private final WorkflowTransitionService workflowTransitionService;
     private final CitizenApplicationRepository repository;
@@ -213,6 +216,47 @@ public class CitizenApplicationController {
 
         return ResponseEntity.ok(response);
     }
+
+    // ── Presigned upload URL for citizen portal filepicker ───────────────────
+
+    /**
+     * Generates a presigned PUT URL for direct browser-to-MinIO upload.
+     * The citizen portal calls this before each filepicker upload,
+     * then uploads directly to MinIO and stores the reference in form data.
+     */
+    @PostMapping("/upload-url")
+    public ResponseEntity<PresignedUploadResponse> generatePresignedUploadUrl(
+            @RequestBody PresignedUploadRequest request
+    ) {
+        var presigned = minioService.generatePresignedUploadUrl(
+                request.applicationId(),
+                request.fileName(),
+                request.contentType(),
+                15
+        );
+
+        return ResponseEntity.ok(new PresignedUploadResponse(
+                presigned.uploadUrl(),
+                presigned.objectName(),
+                presigned.bucket(),
+                presigned.endpoint(),
+                presigned.downloadUrl()
+        ));
+    }
+
+    public record PresignedUploadRequest(
+            String applicationId,
+            String fileName,
+            String contentType
+    ) {}
+
+    public record PresignedUploadResponse(
+            String uploadUrl,
+            String objectName,
+            String bucket,
+            String endpoint,
+            String downloadUrl
+    ) {}
 
     @GetMapping("/documents/{applicationId}")
     public UploadedDocument getFirstDocument(
@@ -461,9 +505,46 @@ public class CitizenApplicationController {
 
         accessGuard.assertCanRead(application);
 
+        // Merge documents from JSONB and uploaded_documents table
+        List<UploadedDocument> tableDocs = manageDocumentService.getByApplication(application.getId());
+        List<UploadedDocumentRef> mergedDocs = mergeDocuments(application.getUploadedDocuments(), tableDocs);
+
+        // Create a new application with merged documents
+        CitizenApplication mergedApplication = application.toBuilder()
+                .uploadedDocuments(mergedDocs)
+                .build();
+
         return ResponseEntity.ok(
-                mapper.toDetailsResponse(application)
+                mapper.toDetailsResponse(mergedApplication)
         );
+    }
+
+    private List<UploadedDocumentRef> mergeDocuments(
+            List<UploadedDocumentRef> jsonbDocs,
+            List<UploadedDocument> tableDocs) {
+        Map<UUID, UploadedDocumentRef> docMap = new LinkedHashMap<>();
+
+        // Add JSONB documents first
+        if (jsonbDocs != null) {
+            for (UploadedDocumentRef doc : jsonbDocs) {
+                docMap.put(doc.id(), doc);
+            }
+        }
+
+        // Add/merge table documents (table docs take precedence for same ID)
+        if (tableDocs != null) {
+            for (UploadedDocument doc : tableDocs) {
+                docMap.put(doc.id(), new UploadedDocumentRef(
+                        doc.id() != null ? doc.id() : java.util.UUID.randomUUID(),
+                        doc.originalFilename(),
+                        doc.contentType(),
+                        doc.size(),
+                        doc.storageUrl()
+                ));
+            }
+        }
+
+        return new ArrayList<>(docMap.values());
     }
 
     @GetMapping("/application/{applicationNumber}/workflow")

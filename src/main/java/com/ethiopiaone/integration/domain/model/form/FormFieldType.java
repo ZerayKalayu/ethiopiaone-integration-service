@@ -11,5 +11,6 @@ public enum FormFieldType {
     NUMBER,
     BOOLEAN,
     ENUM,
-    DATE
+    DATE,
+    FILE
 }

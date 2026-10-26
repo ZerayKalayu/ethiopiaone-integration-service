@@ -213,6 +213,7 @@ public class FormSchemaService {
                 case "number" -> FormFieldType.NUMBER;
                 case "datetime" -> FormFieldType.DATE;
                 case "select", "taglist" -> hasEnum ? FormFieldType.ENUM : FormFieldType.TEXT;
+                case "filepicker" -> FormFieldType.FILE;
                 default -> hasEnum ? FormFieldType.ENUM : FormFieldType.TEXT;
             };
         }
@@ -352,6 +353,7 @@ public class FormSchemaService {
             case TEXT, DATE, ENUM -> value instanceof String;
             case NUMBER -> value instanceof Number;
             case BOOLEAN -> value instanceof Boolean;
+            case FILE -> value != null; // file upload reference object (Map or other)
         };
     }
 

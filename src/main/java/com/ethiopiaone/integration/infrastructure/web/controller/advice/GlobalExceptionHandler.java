@@ -3,6 +3,7 @@ package com.ethiopiaone.integration.infrastructure.web.controller.advice;
 
 import com.ethiopiaone.integration.domain.exception.*;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.*;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
@@ -157,6 +158,37 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleInsufficientRole(
             InsufficientWorkflowRoleException ex) {
         return error(HttpStatus.FORBIDDEN, ex.getMessage());
+    }
+
+    @ExceptionHandler(UserManagementValidationException.class)
+    public ResponseEntity<Map<String, Object>> handleUserManagementValidation(
+            UserManagementValidationException ex) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(UserNotFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleUserNotFound(
+            UserNotFoundException ex) {
+        return error(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(DuplicateUserRoleException.class)
+    public ResponseEntity<Map<String, Object>> handleDuplicateUserRole(
+            DuplicateUserRoleException ex) {
+        return error(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    /**
+     * A unique-constraint violation is a conflict, not a server fault. Without
+     * this it fell through to the generic handler and a duplicate
+     * (username, workflow_role) pair surfaced as a 500.
+     */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, Object>> handleDataIntegrityViolation(
+            DataIntegrityViolationException ex) {
+        log.warn("Data integrity violation: {}", ex.getMessage());
+        return error(HttpStatus.CONFLICT,
+                "The change conflicts with an existing record. It may already exist.");
     }
 
     @ExceptionHandler(Exception.class)

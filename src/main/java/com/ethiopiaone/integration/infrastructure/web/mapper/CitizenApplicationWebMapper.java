@@ -35,7 +35,7 @@ public class CitizenApplicationWebMapper {
         List<UploadedDocumentRef> docs = dto.uploadedDocuments() != null
                 ? dto.uploadedDocuments().stream()
                 .map(d -> new UploadedDocumentRef(
-                        d.id(), d.originalFileName(),
+                        d.id() != null ? d.id() : java.util.UUID.randomUUID(), d.originalFileName(),
                         d.contentType(), d.size(), d.storageUrl()))
                 .toList()
                 : List.of();
