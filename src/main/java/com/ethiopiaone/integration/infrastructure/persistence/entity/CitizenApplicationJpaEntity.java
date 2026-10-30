@@ -182,4 +182,13 @@ public class CitizenApplicationJpaEntity {
 
     @Column(name = "custom_instance_key", length = 64)
     private String customInstanceKey;
+
+    // ── Form version pin (V102) ─────────────────────────────────────────────
+    // The exact form_definition row the citizen filled in, so review keeps
+    // showing that version after a newer one is published.
+    @Column(name = "form_definition_id")
+    private Long formDefinitionId;
+
+    @Column(name = "form_version")
+    private Integer formVersion;
 }

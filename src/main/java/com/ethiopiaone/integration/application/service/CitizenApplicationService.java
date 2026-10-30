@@ -4,6 +4,7 @@ import com.ethiopiaone.integration.application.port.out.CitizenApplicationReposi
 import com.ethiopiaone.integration.application.port.out.CitizenApplicationStatusHistoryRepository;
 import com.ethiopiaone.integration.application.port.out.UploadedDocumentRepository;
 import com.ethiopiaone.integration.application.service.workflow.CitizenWorkflowOrchestrationService;
+import com.ethiopiaone.integration.application.service.workflow.FormSchemaService;
 import com.ethiopiaone.integration.domain.enums.ApplicationStatus;
 import com.ethiopiaone.integration.domain.enums.WorkflowOutcome;
 import com.ethiopiaone.integration.domain.enums.WorkflowStep;
@@ -30,12 +31,20 @@ public class CitizenApplicationService {
     private final CitizenApplicationStatusHistoryRepository statusHistoryRepository;
     private final CitizenWorkflowOrchestrationService citizenWorkflowOrchestrationService;
     private final UploadedDocumentRepository uploadedDocumentRepository;
+    private final FormSchemaService formSchemaService;
 
 
     @Transactional
     public CitizenApplication submit(
             CitizenApplication application
     ) {
+
+        // Pin the form version BEFORE the first write: runtime resolution always
+        // hands out the newest PUBLISHED form, so an application that started on
+        // v21 must remember v21 or review would silently use v22 once published.
+        formSchemaService
+                .resolvePublishedForm(application.getServiceId(), application.getServiceType())
+                .ifPresent(form -> application.recordFormVersion(form.id(), form.version()));
 
         CitizenApplication saved =
                 citizenApplicationRepository.save(application);

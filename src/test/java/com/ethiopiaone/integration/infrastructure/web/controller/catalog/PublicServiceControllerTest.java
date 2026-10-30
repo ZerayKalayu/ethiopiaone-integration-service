@@ -18,6 +18,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.http.ResponseEntity;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -79,7 +81,7 @@ class PublicServiceControllerTest {
     }
 
     private ServiceFormSchemaResponse body() {
-        return controller().formSchema(serviceId, null).getBody();
+        return (ServiceFormSchemaResponse) controller().formSchema(serviceId, null).getBody();
     }
 
     @Test
@@ -123,11 +125,33 @@ class PublicServiceControllerTest {
         when(formSchemaService.resolvePublishedForm(serviceId, null))
                 .thenReturn(Optional.empty());
 
-        ServiceFormSchemaResponse res = body();
+        ResponseEntity<?> res = controller().formSchema(serviceId, null);
 
-        assertThat(res.configured()).isFalse();
-        assertThat(res.fields()).isEmpty();
-        assertThat(res.formSchema()).isNull();
-        assertThat(res.formKey()).isNull();
+        assertThat(res.getStatusCode().value()).isEqualTo(404);
+        assertThat(res.getHeaders().getCacheControl())
+                .as("a stale 404 would keep /apply blank after the form is published")
+                .contains("no-store");
+        assertThat(res.getBody())
+                .as("the body is the message /apply shows")
+                .isInstanceOf(java.util.Map.class);
+        assertThat(((java.util.Map<?, ?>) res.getBody()).get("error"))
+                .isEqualTo("No published form for this service type");
+    }
+
+    @Test
+    void aResolvedFormCarriesVersionAndStatusAndIsNotStored() {
+        when(formSchemaService.resolveFor("BusinessRegistration", serviceId, "Business Registration", null))
+                .thenReturn(Optional.of(flattenedSchema()));
+        when(formSchemaService.resolvePublishedForm(serviceId, null))
+                .thenReturn(Optional.of(publishedForm()));
+
+        ResponseEntity<?> res = controller().formSchema(serviceId, null);
+        ServiceFormSchemaResponse body = (ServiceFormSchemaResponse) res.getBody();
+
+        assertThat(body.formVersion()).isEqualTo(1);
+        assertThat(body.formStatus()).isEqualTo("PUBLISHED");
+        assertThat(res.getHeaders().getCacheControl())
+                .as("a cached schema would keep serving the retired version after a publish")
+                .contains("no-store");
     }
 }

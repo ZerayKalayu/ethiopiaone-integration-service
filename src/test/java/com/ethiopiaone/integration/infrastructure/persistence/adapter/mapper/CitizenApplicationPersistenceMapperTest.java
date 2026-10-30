@@ -56,4 +56,49 @@ class CitizenApplicationPersistenceMapperTest {
         assertThat(entity).isNotNull();
         assertThat(entity.getUploadedDocuments()).isEmpty();
     }
+
+    @Test
+    void toEntity_andBack_keepThePinnedFormVersion() {
+        CitizenApplicationPersistenceMapper mapper = new CitizenApplicationPersistenceMapper();
+
+        ApplicantInfo applicantInfo = new ApplicantInfo(
+                "Test User", null, null, null, null, null, "0900", "t@x.com",
+                "Region", null, null, null, null);
+
+        CitizenApplication application = CitizenApplication.builder()
+                .id(UUID.randomUUID())
+                .serviceId(UUID.randomUUID())
+                .serviceName("svc")
+                .serviceCategory("PASSPORT")
+                .serviceType("LOST")
+                .applicantInfo(applicantInfo)
+                .uploadedDocuments(List.of())
+                .serviceFormData(java.util.Map.of("fullName", "Abebe"))
+                .formDefinitionId(58L)
+                .formVersion(18)
+                .build();
+
+        var entity = mapper.toEntity(application);
+        assertThat(entity.getFormDefinitionId()).isEqualTo(58L);
+        assertThat(entity.getFormVersion()).isEqualTo(18);
+
+        CitizenApplication back = mapper.toDomain(entity);
+        assertThat(back.getFormDefinitionId())
+                .as("review must be able to ask for the exact version the citizen filled in")
+                .isEqualTo(58L);
+        assertThat(back.getFormVersion()).isEqualTo(18);
+    }
+
+    @Test
+    void recordFormVersion_keepsTheFirstPin() {
+        CitizenApplication application = CitizenApplication.builder().build();
+
+        application.recordFormVersion(61L, 21);
+        application.recordFormVersion(62L, 22);
+
+        assertThat(application.getFormDefinitionId())
+                .as("a correction resubmission must not move an in-flight application to a newer form")
+                .isEqualTo(61L);
+        assertThat(application.getFormVersion()).isEqualTo(21);
+    }
 }

@@ -30,7 +30,8 @@ public record FormDefinition(
         Map<String, String> variableMapping,
         FormDefinitionStatus status,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        List<String> fieldOrder
 ) {
 
     public FormDefinition {

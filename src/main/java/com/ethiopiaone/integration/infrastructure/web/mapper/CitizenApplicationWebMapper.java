@@ -181,7 +181,10 @@ public class CitizenApplicationWebMapper {
                 com.ethiopiaone.integration.application.service.workflow.TaskNoteService.MAX_CORRECTION_RETURNS,
 
                 domain.getEngineType(),
-                domain.getCustomInstanceKey()
+                domain.getCustomInstanceKey(),
+
+                domain.getFormDefinitionId(),
+                domain.getFormVersion()
 
         );
     }

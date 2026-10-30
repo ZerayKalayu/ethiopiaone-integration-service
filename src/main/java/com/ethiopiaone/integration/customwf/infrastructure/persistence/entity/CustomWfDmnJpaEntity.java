@@ -57,9 +57,12 @@ public class CustomWfDmnJpaEntity {
     @Column(name = "decision_ids", nullable = false, columnDefinition = "text[]")
     private List<String> decisionIds;
 
+    @Column(name = "status", nullable = false, length = 16)
+    private String status;
+
     @Column(name = "active", nullable = false)
     private boolean active;
 
-    @Column(name = "deployed_at", nullable = false)
+    @Column(name = "deployed_at")
     private LocalDateTime deployedAt;
 }

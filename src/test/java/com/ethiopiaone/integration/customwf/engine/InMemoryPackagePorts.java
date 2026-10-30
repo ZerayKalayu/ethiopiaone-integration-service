@@ -379,7 +379,7 @@ final class InMemoryPackagePorts {
         public CustomWfDmn save(CustomWfDmn dmn) {
             long id = dmn.id() == null ? seq.incrementAndGet() : dmn.id();
             CustomWfDmn stored = new CustomWfDmn(id, dmn.dmnKey(), dmn.name(), dmn.namespace(),
-                    dmn.version(), dmn.dmnXml(), dmn.decisionIds(), dmn.active(), dmn.deployedAt());
+                    dmn.version(), dmn.dmnXml(), dmn.decisionIds(), dmn.status(), dmn.active(), dmn.deployedAt());
             rows.put(id, stored);
             return stored;
         }
@@ -408,9 +408,20 @@ final class InMemoryPackagePorts {
         }
 
         @Override
-        public Optional<CustomWfDmn> findByDmnKeyAndActiveTrue(String dmnKey) {
+        public void flush() {
+            // no-op for in-memory
+        }
+
+        @Override
+        public List<CustomWfDmn> lockByDmnKey(String dmnKey) {
+            return findByDmnKey(dmnKey);
+        }
+
+        @Override
+        public Optional<CustomWfDmn> findByDmnKeyAndStatus(String dmnKey, String status) {
             return rows.values().stream()
-                    .filter(d -> d.active() && Objects.equals(d.dmnKey(), dmnKey))
+                    .filter(d -> Objects.equals(d.dmnKey(), dmnKey))
+                .filter(d -> Objects.equals(d.status(), status))
                     .max(Comparator.comparing(CustomWfDmn::deployedAt,
                             Comparator.nullsLast(Comparator.naturalOrder())));
         }

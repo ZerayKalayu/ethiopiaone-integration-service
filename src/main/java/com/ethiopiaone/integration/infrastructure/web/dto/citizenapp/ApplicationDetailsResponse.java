@@ -36,6 +36,15 @@ public record ApplicationDetailsResponse(
         Integer maxCorrections,
 
         String engineType,
-        String customInstanceKey
+        String customInstanceKey,
+
+        /**
+         * V102: the form row this application was submitted against. Review
+         * reads that exact version ({@code GET /api/v1/forms/{id}}) instead of
+         * whatever is published now; null for legacy rows, which fall back to
+         * the live form.
+         */
+        Long formDefinitionId,
+        Integer formVersion
 
 ) {}

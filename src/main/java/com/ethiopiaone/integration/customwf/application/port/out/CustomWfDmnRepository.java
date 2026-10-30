@@ -28,6 +28,9 @@ public interface CustomWfDmnRepository {
      */
     Optional<CustomWfDmn> findLatestActiveByDecisionId(String decisionId);
 
-    /** Find the active (non-retired) DMN graph for a given dmnKey. */
-    Optional<CustomWfDmn> findByDmnKeyAndActiveTrue(String dmnKey);
+    Optional<CustomWfDmn> findByDmnKeyAndStatus(String dmnKey, String status);
+
+    List<CustomWfDmn> lockByDmnKey(String dmnKey);
+
+    void flush();
 }

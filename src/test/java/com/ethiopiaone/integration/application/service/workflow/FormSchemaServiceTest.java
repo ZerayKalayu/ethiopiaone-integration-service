@@ -427,4 +427,128 @@ class FormSchemaServiceTest {
         assertThat(service.resolvePublishedForm(businessServiceId, null)).isEmpty();
         assertThat(service.resolveFor(businessServiceId, "Business")).isEmpty();
     }
+
+    // ── P7: runtime resolves the form by formKey, never by the pinned row id ──
+
+    private static final String PASSPORT_KEY = "PASSPORT_INTAKE_FILE_PICKER";
+
+    private FormDefinition passportForm(long id, int version, FormDefinitionStatus status) {
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put("fullName", Map.of("title", "Full name", "type", "string"));
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("type", "object");
+        raw.put("properties", properties);
+        raw.put("required", List.of("fullName"));
+        return new FormDefinition(id, businessServiceId, "LOST", PASSPORT_KEY, version,
+                "Passport v" + version, raw, Map.of(), status, null, null);
+    }
+
+    /**
+     * The production shape that caused the reported bug: the package pins
+     * {@code wf_package_form.form_id = 58} (v18, RETIRED) while v21 is the
+     * PUBLISHED row for the same key. Runtime must hand the citizen v21 —
+     * resolution is by key + status, the pinned id is history only.
+     */
+    private FormSchemaService keyedService(Long packageId, WfPackageStatus packageStatus,
+                                           long pinnedFormId, FormDefinition pinned,
+                                           java.util.function.Supplier<Optional<FormDefinition>> publishedByKey,
+                                           Optional<FormDefinition> publishedForService) {
+        var bindings = org.mockito.Mockito.mock(
+                com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository.class);
+        org.mockito.Mockito.when(bindings.findByServiceId(businessServiceId))
+                .thenReturn(Optional.of(ServiceWorkflowBinding.builder()
+                        .id(UUID.randomUUID())
+                        .serviceId(businessServiceId)
+                        .serviceName("Passport")
+                        .serviceType("LOST")
+                        .bpmnProcessId("passport-application")
+                        .packageId(packageId)
+                        .active(true)
+                        .build()));
+
+        var packages = org.mockito.Mockito.mock(
+                com.ethiopiaone.integration.customwf.application.port.out.WfPackageRepository.class);
+        org.mockito.Mockito.when(packages.findById(packageId))
+                .thenReturn(Optional.of(new WfPackage(packageId, "passport-application", "Passport", 1,
+                        packageStatus, 7L, businessServiceId, null, null, null, 0L)));
+
+        var packageForms = org.mockito.Mockito.mock(
+                com.ethiopiaone.integration.customwf.application.port.out.WfPackageFormRepository.class);
+        org.mockito.Mockito.when(packageForms.findByPackage(packageId))
+                .thenReturn(List.of(new com.ethiopiaone.integration.customwf.domain.model.WfPackageForm(
+                        packageId, pinnedFormId)));
+
+        var forms = org.mockito.Mockito.mock(
+                com.ethiopiaone.integration.customwf.application.port.out.FormDefinitionRepository.class);
+        org.mockito.Mockito.when(forms.list()).thenReturn(
+                pinned == null ? List.of() : List.of(pinned));
+        org.mockito.Mockito.when(forms.findPublishedForKey(PASSPORT_KEY))
+                .thenAnswer(invocation -> publishedByKey.get());
+        org.mockito.Mockito.when(forms.findPublishedForService(businessServiceId, "LOST"))
+                .thenReturn(publishedForService);
+
+        return new FormSchemaService(new WorkflowProperties(), forms, bindings, packages, packageForms);
+    }
+
+    @Test
+    void aRetiredPinnedRowResolvesThePublishedVersionOfItsKey() {
+        // Pinned row 58 = v18 RETIRED; 61 = v21 PUBLISHED, same key/service/type.
+        FormDefinition published = passportForm(61L, 21, FormDefinitionStatus.PUBLISHED);
+        FormSchemaService service = keyedService(38L, WfPackageStatus.PUBLISHED, 58L,
+                passportForm(58L, 18, FormDefinitionStatus.RETIRED),
+                () -> Optional.of(published), Optional.empty());
+
+        Optional<FormDefinition> resolved = service.resolvePublishedForm(businessServiceId, "LOST");
+
+        assertThat(resolved).isPresent();
+        assertThat(resolved.get().id())
+                .as("the pinned row id is history; the live version of the key is what runs")
+                .isEqualTo(61L);
+        assertThat(resolved.get().version()).isEqualTo(21);
+        assertThat(resolved.get().status()).isEqualTo(FormDefinitionStatus.PUBLISHED);
+    }
+
+    @Test
+    void publishingANewVersionTakesEffectOnTheNextResolve() {
+        // No caching: the second resolve must see the row published in between.
+        final FormDefinition[] live = {passportForm(61L, 21, FormDefinitionStatus.PUBLISHED)};
+        FormSchemaService service = keyedService(38L, WfPackageStatus.PUBLISHED, 58L,
+                passportForm(58L, 18, FormDefinitionStatus.RETIRED),
+                () -> Optional.ofNullable(live[0]), Optional.empty());
+
+        assertThat(service.resolvePublishedForm(businessServiceId, "LOST").orElseThrow().version())
+                .isEqualTo(21);
+
+        live[0] = passportForm(62L, 22, FormDefinitionStatus.PUBLISHED);
+
+        assertThat(service.resolvePublishedForm(businessServiceId, "LOST").orElseThrow().version())
+                .as("publishing v22 must be visible immediately, not after a restart")
+                .isEqualTo(22);
+    }
+
+    @Test
+    void aRetiredPinnedRowIsNeverServedWhenItsKeyHasNoPublishedVersion() {
+        // The exact mistake that must not happen: falling back to the pinned row
+        // would serve v18 RETIRED to a citizen.
+        FormSchemaService service = keyedService(38L, WfPackageStatus.RETIRED, 58L,
+                passportForm(58L, 18, FormDefinitionStatus.RETIRED),
+                Optional::empty, Optional.empty());
+
+        assertThat(service.resolvePublishedForm(businessServiceId, "LOST")).isEmpty();
+        assertThat(service.resolveFor(businessServiceId, "LOST")).isEmpty();
+        assertThat(service.resolvePublishedForm(businessServiceId, "LOST"))
+                .as("neither the RETIRED pinned row nor a DRAFT may leak to /apply")
+                .isEmpty();
+    }
+
+    @Test
+    void aPublishedRowOfAnotherServiceIsNotServedForThisService() {
+        FormDefinition otherService = new FormDefinition(61L, UUID.randomUUID(), "LOST", PASSPORT_KEY, 21,
+                "Passport v21", Map.of(), Map.of(), FormDefinitionStatus.PUBLISHED, null, null);
+        FormSchemaService service = keyedService(38L, WfPackageStatus.RETIRED, 58L,
+                passportForm(58L, 18, FormDefinitionStatus.RETIRED),
+                () -> Optional.of(otherService), Optional.empty());
+
+        assertThat(service.resolvePublishedForm(businessServiceId, "LOST")).isEmpty();
+    }
 }

@@ -850,14 +850,32 @@ public class WfPackageService {
     private void requirePublishableReferences(Long packageId) {
         List<String> problems = new ArrayList<>();
 
-        for (WfPackageDmn link : packageDmnRepository.findByPackage(packageId)) {
+        List<WfPackageDmn> links = packageDmnRepository.findByPackage(packageId);
+        List<WfPackageDmn> updated = new ArrayList<>();
+        boolean refreshed = false;
+        for (WfPackageDmn link : links) {
             CustomWfDmn dmn = dmnRepository.findById(link.dmnId()).orElse(null);
             if (dmn == null) {
                 problems.add("DMN " + link.dmnId() + " is attached to the package but no longer exists");
-            } else if (!dmn.active()) {
+                updated.add(link);
+                continue;
+            }
+            if (!"PUBLISHED".equals(dmn.status())) {
+                java.util.Optional<CustomWfDmn> latest = dmnRepository.findByDmnKeyAndStatus(dmn.dmnKey(), "PUBLISHED");
+                if (latest.isPresent() && !java.util.Objects.equals(latest.get().id(), dmn.id())) {
+                    log.info("Package {} updated DMN reference v{} -> v{}", packageId, dmn.version(), latest.get().version());
+                    updated.add(new WfPackageDmn(packageId, latest.get().id()));
+                    refreshed = true;
+                    continue;
+                }
                 problems.add("DMN '" + dmn.dmnKey() + "' v" + dmn.version()
                         + " is not published; publish it before publishing the package");
             }
+            updated.add(link);
+        }
+        if (refreshed) {
+            packageDmnRepository.deleteByPackage(packageId);
+            packageDmnRepository.saveAll(updated);
         }
 
         List<FormDefinition> forms = formRepository.list();

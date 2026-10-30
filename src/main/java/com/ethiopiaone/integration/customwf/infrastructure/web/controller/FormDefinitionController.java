@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.util.Arrays;
 import java.util.List;
@@ -255,5 +256,15 @@ public class FormDefinitionController {
             Object properties = form.fields() != null ? form.fields().get("properties") : null;
             return properties instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
         }
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, String>> handleConflict(DataIntegrityViolationException e) {
+        String msg = e.getMessage() == null ? "" : e.getMessage();
+        String body = msg.contains("uq_form_definition_service_type_draft")
+                ? "A draft already exists for this form; open and continue it"
+                : "The change conflicts with an existing record";
+        log.warn("Data integrity violation: {}", msg);
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", body));
     }
 }

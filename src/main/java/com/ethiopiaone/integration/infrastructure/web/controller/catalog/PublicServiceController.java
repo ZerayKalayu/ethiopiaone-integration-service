@@ -69,7 +69,7 @@ public class PublicServiceController {
      * schema return {@code configured=false} with empty fields.
      */
     @GetMapping("/{id}/form-schema")
-    public ResponseEntity<ServiceFormSchemaResponse> formSchema(
+    public ResponseEntity<?> formSchema(
             @PathVariable UUID id,
             @RequestParam(required = false) String type
     ) {
@@ -103,14 +103,28 @@ public class PublicServiceController {
         // perfectly renderable, so a raw hit alone also means "configured".
         boolean configured = schema.map(s -> !s.getFields().isEmpty()).orElse(false)
                 || publishedForm.isPresent();
-        return ResponseEntity.ok(new ServiceFormSchemaResponse(
+
+        // A service bound to a package but with no published form is not
+        // renderable: surface a clear 404 with the message /apply shows, instead
+        // of an empty configured=false that the page would render as a blank form.
+        if (!configured) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .header("Cache-Control", "no-store, no-cache, must-revalidate")
+                    .body(java.util.Map.of("error", "No published form for this service type"));
+        }
+
+        return ResponseEntity.ok()
+                .header("Cache-Control", "no-store, no-cache, must-revalidate")
+                .body(new ServiceFormSchemaResponse(
                 svc.getId(), categoryName, svc.getBpmnProcessId(), type,
                 publishedForm.map(FormDefinition::title)
                         .or(() -> schema.map(FormSchema::getTitle))
                         .orElse(null),
                 configured, fields,
                 publishedForm.map(FormDefinition::fields).orElse(null),
-                publishedForm.map(FormDefinition::formKey).orElse(null)));
+                publishedForm.map(FormDefinition::formKey).orElse(null),
+                publishedForm.map(FormDefinition::version).orElse(null),
+                publishedForm.map(f -> f.status().name()).orElse(null)));
     }
 
     private static ServiceFormSchemaResponse.Field toField(FormFieldDefinition f) {

@@ -72,6 +72,23 @@ public class FormDefinitionService {
 
         String type = normaliseType(serviceType);
         String key = normaliseKey(formKey);
+
+        List<FormDefinition> existingDrafts = formRepository.list().stream()
+                .filter(f -> f.serviceId().equals(serviceId) && Objects.equals(f.serviceType(), type)
+                        && f.status() == FormDefinitionStatus.DRAFT)
+                .toList();
+        if (!existingDrafts.isEmpty()) {
+            FormDefinition d = existingDrafts.stream()
+                    .max(java.util.Comparator.comparing(FormDefinition::version))
+                    .orElse(existingDrafts.get(0));
+            FormDefinition updated = formRepository.save(new FormDefinition(
+                    d.id(), serviceId, type, key, d.version(), title, schema, variableMapping,
+                    FormDefinitionStatus.DRAFT, d.createdAt(), LocalDateTime.now()));
+            log.info("Updated DRAFT form v{} for service {}{}", updated.version(), serviceId,
+                    type == null ? "" : "/" + type);
+            return updated;
+        }
+
         int version = formRepository.list().stream()
                 .filter(f -> f.serviceId().equals(serviceId) && Objects.equals(f.serviceType(), type))
                 .mapToInt(FormDefinition::version)

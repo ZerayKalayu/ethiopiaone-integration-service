@@ -61,7 +61,7 @@ public class CustomWfDmnService {
      * @param dmnXml  the verbatim DMN document
      */
     @Transactional
-    public CustomWfDmn deploy(String dmnKey, String name, String dmnXml) {
+    public CustomWfDmn saveDraft(String dmnKey, String name, String dmnXml) {
         if (dmnXml == null || dmnXml.isBlank()) {
             throw new CustomWorkflowException("dmnXml (DMN XML string) is required");
         }
@@ -69,19 +69,42 @@ public class CustomWfDmnService {
 
         String key = dmnKey == null || dmnKey.isBlank() ? graph.id() : dmnKey.trim();
         List<String> decisionIds = graph.decisions().stream().map(d -> d.id()).toList();
-        int version = dmnRepository.findByDmnKey(key).stream()
-                .mapToInt(CustomWfDmn::version)
-                .max()
-                .orElse(0) + 1;
+        String resolvedName = name == null || name.isBlank() ? graph.name() : name;
+
+        java.util.Optional<CustomWfDmn> existingDraft = dmnRepository.findByDmnKeyAndStatus(key, "DRAFT");
+        java.util.Optional<CustomWfDmn> published = dmnRepository.findByDmnKeyAndStatus(key, "PUBLISHED");
+
+        if (existingDraft.isPresent()) {
+            CustomWfDmn d = existingDraft.get();
+            CustomWfDmn updated = new CustomWfDmn(
+                    d.id(), key, resolvedName, graph.namespace(), d.version(), dmnXml, decisionIds,
+                    "DRAFT", false, null);
+            CustomWfDmn saved = dmnRepository.save(updated);
+            log.info("Custom engine: saved DRAFT DMN '{}' v{} (in place)", key, saved.version());
+            return saved;
+        }
+
+        int version;
+        if (published.isPresent()) {
+            version = published.get().version() + 1;
+        } else {
+            version = dmnRepository.findByDmnKey(key).stream()
+                    .mapToInt(CustomWfDmn::version)
+                    .max()
+                    .orElse(0) + 1;
+        }
 
         CustomWfDmn saved = dmnRepository.save(new CustomWfDmn(
-                null, key,
-                name == null || name.isBlank() ? graph.name() : name,
-                graph.namespace(), version, dmnXml, decisionIds, true, LocalDateTime.now()));
-
-        log.info("Custom engine: deployed DMN '{}' version {} with decision(s) {}",
-                key, version, decisionIds);
+                null, key, resolvedName, graph.namespace(), version, dmnXml, decisionIds,
+                "DRAFT", false, null));
+        log.info("Custom engine: created DRAFT DMN '{}' v{} with decision(s) {}", key, version, decisionIds);
         return saved;
+    }
+
+    /** Backwards-compatible alias: deploy now creates a DRAFT. */
+    @Transactional
+    public CustomWfDmn deploy(String dmnKey, String name, String dmnXml) {
+        return saveDraft(dmnKey, name, dmnXml);
     }
 
     /**
@@ -132,12 +155,12 @@ public class CustomWfDmnService {
     @Transactional
     public CustomWfDmn deactivate(Long id) {
         CustomWfDmn existing = get(id);
-        if (!existing.active()) {
+        if ("RETIRED".equals(existing.status())) {
             return existing;
         }
         CustomWfDmn retired = new CustomWfDmn(existing.id(), existing.dmnKey(), existing.name(),
                 existing.namespace(), existing.version(), existing.dmnXml(), existing.decisionIds(),
-                false, existing.deployedAt());
+                "RETIRED", false, existing.deployedAt());
         CustomWfDmn saved = dmnRepository.save(retired);
         log.info("Custom engine: deactivated DMN '{}' v{} (decisions {} no longer resolve)",
                 saved.dmnKey(), saved.version(), saved.decisionIds());
@@ -145,27 +168,39 @@ public class CustomWfDmnService {
     }
 
     /**
-     * Publishes a DMN definition by setting active = true / status = PUBLISHED.
-     * Retires any incumbent active DMN with the same dmnKey first.
+     * Publishes a DRAFT DMN definition, retiring the incumbent PUBLISHED one.
+     * Publishing an already-PUBLISHED version is rejected.
      */
     @Transactional
     public CustomWfDmn publish(Long id) {
         CustomWfDmn existing = get(id);
-        if (existing.active()) {
-            return existing;
+        if ("RETIRED".equals(existing.status())) {
+            throw new CustomWorkflowException("DMN " + id + " is RETIRED; create a new DRAFT version instead");
         }
-        // Retire any incumbent with the same dmnKey that is currently active
-        dmnRepository.findByDmnKeyAndActiveTrue(existing.dmnKey()).ifPresent(incumbent -> {
-            CustomWfDmn retired = new CustomWfDmn(incumbent.id(), incumbent.dmnKey(), incumbent.name(),
-                    incumbent.namespace(), incumbent.version(), incumbent.dmnXml(), incumbent.decisionIds(),
-                    false, incumbent.deployedAt());
-            dmnRepository.save(retired);
-            log.info("DMN '{}' retired by publication of v{}", incumbent.dmnKey(), id);
-        });
+        if ("PUBLISHED".equals(existing.status())) {
+            throw new CustomWorkflowException("Already published");
+        }
+
+        // Lock all versions for this key to serialize concurrent publishes.
+        dmnRepository.lockByDmnKey(existing.dmnKey());
+
+        // Retire the incumbent PUBLISHED row first and flush before promoting.
+        dmnRepository.findByDmnKeyAndStatus(existing.dmnKey(), "PUBLISHED")
+                .filter(incumbent -> !java.util.Objects.equals(incumbent.id(), existing.id()))
+                .ifPresent(incumbent -> {
+                    CustomWfDmn retired = new CustomWfDmn(incumbent.id(), incumbent.dmnKey(), incumbent.name(),
+                            incumbent.namespace(), incumbent.version(), incumbent.dmnXml(), incumbent.decisionIds(),
+                            "RETIRED", false, incumbent.deployedAt());
+                    dmnRepository.save(retired);
+                    dmnRepository.flush();
+                    log.info("DMN '{}' retired by publication of v{}", incumbent.dmnKey(), existing.version());
+                });
+
         CustomWfDmn published = new CustomWfDmn(existing.id(), existing.dmnKey(), existing.name(),
                 existing.namespace(), existing.version(), existing.dmnXml(), existing.decisionIds(),
-                true, LocalDateTime.now());
+                "PUBLISHED", true, LocalDateTime.now());
         CustomWfDmn saved = dmnRepository.save(published);
+        dmnRepository.flush();
         log.info("DMN '{}' published at v{}", existing.dmnKey(), saved.version());
         return saved;
     }

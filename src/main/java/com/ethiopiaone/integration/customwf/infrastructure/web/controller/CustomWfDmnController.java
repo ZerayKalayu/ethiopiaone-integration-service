@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.util.HashMap;
 import java.util.List;
@@ -118,6 +119,7 @@ public class CustomWfDmnController {
         row.put("namespace", d.namespace() == null ? "" : d.namespace());
         row.put("version", d.version());
         row.put("active", d.active());
+        row.put("status", d.status());
         row.put("decisionIds", d.decisionIds());
         row.put("deployedAt", d.deployedAt() == null ? null : String.valueOf(d.deployedAt()));
         return row;
@@ -136,5 +138,22 @@ public class CustomWfDmnController {
     @ExceptionHandler(CustomWorkflowException.class)
     public ResponseEntity<Map<String, String>> handleCustomWorkflow(CustomWorkflowException e) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", e.getMessage()));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, String>> handleConflict(DataIntegrityViolationException e) {
+        String msg = e.getMessage() == null ? "" : e.getMessage();
+        String body;
+        if (msg.contains("uq_custom_wf_dmn_key_published")) {
+            body = "Another version is still published; retry";
+        } else if (msg.contains("uq_custom_wf_dmn_key_draft")) {
+            body = "A draft already exists for this decision";
+        } else if (msg.contains("uq_custom_wf_dmn_key_version")) {
+            body = "Version number already in use";
+        } else {
+            body = "The change conflicts with an existing record";
+        }
+        log.warn("Data integrity violation: {}", msg);
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", body));
     }
 }

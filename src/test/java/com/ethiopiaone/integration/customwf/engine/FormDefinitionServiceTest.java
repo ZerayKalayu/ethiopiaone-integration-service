@@ -95,6 +95,29 @@ class FormDefinitionServiceTest {
                 .hasMessageContaining("not found");
     }
 
+    @Test
+    void aRetiredFormStaysReadableByIdForInFlightReview() {
+        // The in-flight contract: runtime resolves the LIVE version by key, but
+        // an application that started on a now-RETIRED row must still open with
+        // that row's schema (GET /api/v1/forms/{id}). This is the exact
+        // production shape: v18 RETIRED pinned by the package, v21 PUBLISHED.
+        FormDefinition published = forms.save(
+                new FormDefinition(61L, SERVICE, "LOST", "PASSPORT_INTAKE", 21, "Passport v21",
+                        schema("fullName"), Map.of(), FormDefinitionStatus.PUBLISHED, null, null));
+        FormDefinition retiredPin = forms.save(
+                new FormDefinition(58L, SERVICE, "LOST", "PASSPORT_INTAKE", 18, "Passport v18",
+                        schema("fullName"), Map.of(), FormDefinitionStatus.RETIRED, null, null));
+
+        assertThat(service.getByKey("PASSPORT_INTAKE").id())
+                .as("new applications resolve the live row")
+                .isEqualTo(published.id());
+
+        FormDefinition forReview = service.get(retiredPin.id());
+        assertThat(forReview.version()).isEqualTo(18);
+        assertThat(forReview.status()).isEqualTo(FormDefinitionStatus.RETIRED);
+        assertThat(forReview.fields()).containsKey("properties");
+    }
+
     private static Map<String, Object> schema(String... keys) {
         Map<String, Object> properties = new LinkedHashMap<>();
         for (String key : keys) {

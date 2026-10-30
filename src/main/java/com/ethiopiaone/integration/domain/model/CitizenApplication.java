@@ -65,6 +65,16 @@ public class CitizenApplication {
     private String customInstanceKey;
 
     /**
+     * The {@code form_definition} row (and its version) this application was
+     * submitted against, stamped at submit time. Runtime resolution deliberately
+     * picks the newest PUBLISHED form for the service, so without this pin an
+     * application filled in on v21 would be reviewed against v22 the moment a
+     * new version goes live.
+     */
+    private Long formDefinitionId;
+    private Integer formVersion;
+
+    /**
      * Links this application to its running workflow instance and the
      * currently open user task (if any).
      */
@@ -101,6 +111,18 @@ public class CitizenApplication {
         this.engineType = "CUSTOM";
         this.customInstanceKey = customInstanceKey;
         this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * Pins the form version this application is being submitted against.
+     * Idempotent: the first non-null pin wins, so a resubmission after a
+     * correction does not silently move the application to a newer form.
+     */
+    public void recordFormVersion(Long formDefinitionId, Integer formVersion) {
+        if (this.formDefinitionId == null && formDefinitionId != null) {
+            this.formDefinitionId = formDefinitionId;
+            this.formVersion = formVersion;
+        }
     }
 
     /**
@@ -179,6 +201,8 @@ public class CitizenApplication {
                 .bpmnProcessId(this.bpmnProcessId)
                 .engineType(this.engineType)
                 .customInstanceKey(this.customInstanceKey)
+                .formDefinitionId(this.formDefinitionId)
+                .formVersion(this.formVersion)
                 .build();
     }
 
@@ -234,6 +258,10 @@ public class CitizenApplication {
                 .engineType(this.engineType)
 
                 .customInstanceKey(this.customInstanceKey)
+
+                .formDefinitionId(this.formDefinitionId)
+
+                .formVersion(this.formVersion)
 
                 .serviceId(this.serviceId)
 

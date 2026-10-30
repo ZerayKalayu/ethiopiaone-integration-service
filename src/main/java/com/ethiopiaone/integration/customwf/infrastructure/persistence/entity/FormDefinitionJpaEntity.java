@@ -79,4 +79,13 @@ public class FormDefinitionJpaEntity {
 
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
+
+    /**
+     * Explicit field order within the form schema {@code properties}.
+     * Stored as a JSONB array of field key strings, preserving the
+     * designer‑authored sequence. When empty the default ordering
+     * is the insertion order of the {@code properties} Map.
+     */
+    @Column(name = "field_order", columnDefinition = "jsonb")
+    private List<String> fieldOrder;
 }

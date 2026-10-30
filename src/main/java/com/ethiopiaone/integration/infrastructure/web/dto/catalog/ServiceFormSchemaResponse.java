@@ -27,7 +27,9 @@ public record ServiceFormSchemaResponse(
         boolean configured,
         List<Field> fields,
         Map<String, Object> formSchema,
-        String formKey
+        String formKey,
+        Integer formVersion,
+        String formStatus
 ) {
 
     public record Field(

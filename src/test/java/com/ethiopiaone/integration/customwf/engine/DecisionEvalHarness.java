@@ -40,8 +40,15 @@ final class DecisionEvalHarness {
         return dmnService;
     }
 
+    /**
+     * Deploys <em>and publishes</em> a graph, which is the state a document must
+     * be in to be reachable from a running instance: authoring is draft-first
+     * ({@code saveDraft}/{@code deploy} create a DRAFT) and the runtime only
+     * resolves the PUBLISHED version of a key.
+     */
     CustomWfDmn deploy(String dmnXml) {
-        return dmnService.deploy(null, null, dmnXml);
+        CustomWfDmn draft = dmnService.deploy(null, null, dmnXml);
+        return dmnService.publish(draft.id());
     }
 
     private static final class InMemoryDmnRepository implements CustomWfDmnRepository {
@@ -63,7 +70,7 @@ final class DecisionEvalHarness {
                 }
             }
             rows.add(new CustomWfDmn(++seq, d.dmnKey(), d.name(), d.namespace(), d.version(),
-                    d.dmnXml(), d.decisionIds(), d.active(), at));
+                    d.dmnXml(), d.decisionIds(), d.status(), d.active(), at));
             return rows.get(rows.size() - 1);
         }
 
@@ -78,6 +85,15 @@ final class DecisionEvalHarness {
         }
 
         @Override
+        public void flush() {
+            // no-op for in-memory
+        }
+
+        @Override
+        public List<CustomWfDmn> lockByDmnKey(String dmnKey) {
+            return findByDmnKey(dmnKey);
+        }
+
         public List<CustomWfDmn> findByDmnKey(String dmnKey) {
             return rows.stream().filter(r -> r.dmnKey().equals(dmnKey)).toList();
         }
@@ -92,10 +108,10 @@ final class DecisionEvalHarness {
         }
 
         @Override
-        public Optional<CustomWfDmn> findByDmnKeyAndActiveTrue(String dmnKey) {
+        public Optional<CustomWfDmn> findByDmnKeyAndStatus(String dmnKey, String status) {
             return rows.stream()
-                    .filter(CustomWfDmn::active)
                     .filter(r -> Objects.equals(r.dmnKey(), dmnKey))
+                    .filter(r -> Objects.equals(r.status(), status))
                     .sorted(Comparator.comparing(CustomWfDmn::deployedAt).reversed())
                     .findFirst();
         }

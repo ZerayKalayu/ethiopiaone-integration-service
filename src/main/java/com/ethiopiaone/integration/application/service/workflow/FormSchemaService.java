@@ -2,8 +2,10 @@
 package com.ethiopiaone.integration.application.service.workflow;
 
 import com.ethiopiaone.integration.customwf.application.port.out.FormDefinitionRepository;
+import com.ethiopiaone.integration.customwf.application.port.out.WfPackageFormRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.WfPackageRepository;
 import com.ethiopiaone.integration.customwf.domain.model.FormDefinition;
+import com.ethiopiaone.integration.customwf.domain.model.WfPackageForm;
 import com.ethiopiaone.integration.customwf.domain.enums.WfPackageStatus;
 import com.ethiopiaone.integration.domain.exception.CitizenApplicationValidationException;
 import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
@@ -30,15 +32,26 @@ public class FormSchemaService {
     private final FormDefinitionRepository formDefinitionRepository;
     private final ServiceWorkflowBindingRepository bindingRepository;
     private final WfPackageRepository packageRepository;
+    private final WfPackageFormRepository packageFormRepository;
 
     public FormSchemaService(WorkflowProperties workflowProperties,
                              FormDefinitionRepository formDefinitionRepository,
                              ServiceWorkflowBindingRepository bindingRepository,
                              WfPackageRepository packageRepository) {
+        this(workflowProperties, formDefinitionRepository, bindingRepository, packageRepository, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public FormSchemaService(WorkflowProperties workflowProperties,
+                             FormDefinitionRepository formDefinitionRepository,
+                             ServiceWorkflowBindingRepository bindingRepository,
+                             WfPackageRepository packageRepository,
+                             WfPackageFormRepository packageFormRepository) {
         this.workflowProperties = workflowProperties;
         this.formDefinitionRepository = formDefinitionRepository;
         this.bindingRepository = bindingRepository;
         this.packageRepository = packageRepository;
+        this.packageFormRepository = packageFormRepository;
     }
 
     public Optional<FormSchema> resolveFor(
@@ -107,25 +120,71 @@ public class FormSchemaService {
             return Optional.empty();
         }
 
-        Optional<ServiceWorkflowBinding> bindingOpt = bindingRepository.findByServiceId(serviceId);
-        if (bindingOpt.isEmpty()) {
-            return Optional.empty();
-        }
-
-        ServiceWorkflowBinding binding = bindingOpt.get();
-        Long packageId = binding.getPackageId();
-        if (packageId == null) {
-            return Optional.empty();
-        }
-
-        Optional<com.ethiopiaone.integration.customwf.domain.model.WfPackage> pkgOpt =
-                packageRepository.findById(packageId);
-        if (pkgOpt.isEmpty() || pkgOpt.get().status() != WfPackageStatus.PUBLISHED) {
-            return Optional.empty();
-        }
-
         String typeCode = serviceType != null ? serviceType.trim().toUpperCase() : null;
-        return formDefinitionRepository.findPublishedForService(serviceId, typeCode);
+
+        // Resolve the pinned form row (history) from the binding/package, if any.
+        // The package status is deliberately NOT a gate here: a retired package
+        // still records which form key it was published with, and runtime resolves
+        // the LIVE (PUBLISHED) version of that key.
+        Map<Long, FormDefinition> formsById = formDefinitionRepository.list().stream()
+                .filter(f -> f.id() != null)
+                .collect(Collectors.toMap(FormDefinition::id, f -> f, (a, b) -> a));
+
+        Long pinnedFormId = null;
+        Optional<ServiceWorkflowBinding> bindingOpt = bindingRepository.findByServiceId(serviceId);
+        Long packageId = bindingOpt.map(ServiceWorkflowBinding::getPackageId).orElse(null);
+        if (packageId == null) {
+            Optional<com.ethiopiaone.integration.customwf.domain.model.WfPackage> activePkg =
+                    packageRepository.findActiveByServiceCatalogId(serviceId);
+            if (activePkg.isPresent()) {
+                packageId = activePkg.get().id();
+            }
+        }
+        if (packageId != null && packageFormRepository != null) {
+            List<WfPackageForm> links = packageFormRepository.findByPackage(packageId);
+            if (!links.isEmpty()) {
+                // A package can carry several forms (one per service type); the
+                // pinned row must be the one authored for the requested lineage.
+                pinnedFormId = links.stream()
+                        .map(link -> formsById.get(link.formId()))
+                        .filter(java.util.Objects::nonNull)
+                        .filter(f -> java.util.Objects.equals(f.serviceId(), serviceId)
+                                && (typeCode == null || java.util.Objects.equals(f.serviceType(), typeCode)))
+                        .map(FormDefinition::id)
+                        .findFirst()
+                        .orElse(links.get(0).formId());
+            }
+        }
+
+        // Resolve by formKey of the pinned row: take its key, then return the
+        // PUBLISHED row carrying that key (same service_id + service_type).
+        FormDefinition pinned = pinnedFormId == null ? null : formsById.get(pinnedFormId);
+        if (pinned != null) {
+            String formKey = pinned.formKey();
+            if (formKey != null && !formKey.isBlank()) {
+                Optional<FormDefinition> publishedByKey =
+                        formDefinitionRepository.findPublishedForKey(formKey);
+                if (publishedByKey.isPresent()) {
+                    FormDefinition cand = publishedByKey.get();
+                    if (java.util.Objects.equals(cand.serviceId(), serviceId)
+                            && java.util.Objects.equals(cand.serviceType(), typeCode)) {
+                        return Optional.of(cand);
+                    }
+                }
+            }
+        }
+
+        // Fallback (legacy rows without a pinned key): only when the bound
+        // package itself is PUBLISHED, preserving the original gate. Retired
+        // packages resolve solely through the pinned form's formKey above.
+        if (packageId != null) {
+            Optional<com.ethiopiaone.integration.customwf.domain.model.WfPackage> pkgOpt =
+                    packageRepository.findById(packageId);
+            if (pkgOpt.isPresent() && pkgOpt.get().status() == WfPackageStatus.PUBLISHED) {
+                return formDefinitionRepository.findPublishedForService(serviceId, typeCode);
+            }
+        }
+        return Optional.empty();
     }
 
     /**

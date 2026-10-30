@@ -19,6 +19,7 @@ import com.ethiopiaone.integration.customwf.domain.model.FormDefinition;
 import com.ethiopiaone.integration.customwf.domain.model.ValidationReport;
 import com.ethiopiaone.integration.customwf.domain.model.WfDmnInputBinding;
 import com.ethiopiaone.integration.customwf.domain.model.WfPackage;
+import com.ethiopiaone.integration.customwf.domain.model.WfPackageDmn;
 import com.ethiopiaone.integration.customwf.domain.model.WfPackageForm;
 import com.ethiopiaone.integration.customwf.infrastructure.engine.dmn.FeelScalaEvaluator;
 import com.ethiopiaone.integration.customwf.infrastructure.engine.dmn.parser.DmnXmlParser;
@@ -198,6 +199,7 @@ class WfPackageServiceTest {
                 binding("applicationType", "applicationTypeVar"),
                 binding("reason", "reasonVar"),
                 binding("processingOption", "processingOptionVar")));
+        publishDmns(draft.id());
 
         WfPackage published = service.publish(draft.id());
 
@@ -210,11 +212,13 @@ class WfPackageServiceTest {
     void publishingANewVersionRetiresTheIncumbentOfTheSameKey() {
         WfPackage v1 = passportDraft();
         bindAll(v1.id());
+        publishDmns(v1.id());
         service.publish(v1.id());
 
         WfPackage v2 = service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
                 List.of(resource(SERVICE_FEE_DMN)));
         bindAll(v2.id());
+        publishDmns(v2.id());
         service.publish(v2.id());
 
         // uq_wf_package_published admits one live row per key, so the retirement is
@@ -228,10 +232,12 @@ class WfPackageServiceTest {
     void aRetiredPackageCanNeitherBePublishedNorHaveItsBindingsChanged() {
         WfPackage v1 = passportDraft();
         bindAll(v1.id());
+        publishDmns(v1.id());
         service.publish(v1.id());
         WfPackage v2 = service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
                 List.of(resource(SERVICE_FEE_DMN)));
         bindAll(v2.id());
+        publishDmns(v2.id());
         service.publish(v2.id());
 
         assertThatThrownBy(() -> service.publish(v1.id()))
@@ -448,6 +454,7 @@ class WfPackageServiceTest {
         bindAllReadingAFormField(draft.id());
 
         publishForm(seeded);
+        publishDmns(draft.id());
 
         WfPackage published = service.publish(draft.id());
         assertThat(published.status()).isEqualTo(WfPackageStatus.PUBLISHED);
@@ -463,7 +470,7 @@ class WfPackageServiceTest {
         dmns.save(new CustomWfDmn(
                 attached.id(), attached.dmnKey(), attached.name(), attached.namespace(),
                 attached.version(), attached.dmnXml(), attached.decisionIds(),
-                false, attached.deployedAt()));
+                "RETIRED", false, attached.deployedAt()));
 
         assertThatThrownBy(() -> service.publish(draft.id()))
                 .isInstanceOf(CustomWorkflowException.class)
@@ -481,7 +488,7 @@ class WfPackageServiceTest {
         dmns.save(new CustomWfDmn(
                 attached.id(), attached.dmnKey(), attached.name(), attached.namespace(),
                 attached.version(), attached.dmnXml(), attached.decisionIds(),
-                false, attached.deployedAt()));
+                "RETIRED", false, attached.deployedAt()));
 
         // One round trip reports both problems, not one per attempt.
         assertThatThrownBy(() -> service.publish(draft.id()))
@@ -506,6 +513,7 @@ class WfPackageServiceTest {
         assertThat(created.version()).isEqualTo(1);
 
         bindAll(draft.id());
+        publishDmns(draft.id());
         service.publish(draft.id());
 
         assertThat(requireForm(attached.get(0).formId()).status())
@@ -519,6 +527,7 @@ class WfPackageServiceTest {
                 List.of(resource(SERVICE_FEE_DMN)), List.of(intakeForm()));
         Long firstFormId = packageForms.findByPackage(v1.id()).get(0).formId();
         bindAll(v1.id());
+        publishDmns(v1.id());
         service.publish(v1.id());
 
         WfPackage v2 = service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
@@ -529,6 +538,7 @@ class WfPackageServiceTest {
                 .as("one more version of the same (service, type), not a replacement")
                 .isEqualTo(2);
         bindAll(v2.id());
+        publishDmns(v2.id());
         service.publish(v2.id());
 
         assertThat(requireForm(firstFormId).status())
@@ -574,6 +584,79 @@ class WfPackageServiceTest {
         assertThat(service.get(draft.id()).status()).isEqualTo(WfPackageStatus.DRAFT);
     }
 
+    // ------------------------------------------- publish gate: key-level (P7)
+
+    @Test
+    void publishingRepointsADraftDmnReferenceToThePublishedVersionOfItsKey() {
+        // v1 of the decision graph is live; the package is authored against a
+        // newer DRAFT v2. The gate is on the dmn_key, not the pinned row id:
+        // the reference is repointed at the PUBLISHED row instead of refusing.
+        CustomWfDmnService dmnService = new CustomWfDmnService(dmns, new DmnXmlParser());
+        CustomWfDmn v1 = dmnService.saveDraft(null, null, resource(SERVICE_FEE_DMN));
+        dmnService.publish(v1.id());
+        CustomWfDmn v2 = dmnService.saveDraft(null, null, resource(SERVICE_FEE_DMN));
+        assertThat(v2.version()).isEqualTo(2);
+        assertThat(v2.status()).isEqualTo("DRAFT");
+
+        WfPackage draft = passportDraft();
+        assertThat(packageDmns.findByPackage(draft.id()))
+                .extracting(com.ethiopiaone.integration.customwf.domain.model.WfPackageDmn::dmnId)
+                .containsExactly(v2.id());
+
+        bindAll(draft.id());
+        WfPackage published = service.publish(draft.id());
+
+        assertThat(published.status()).isEqualTo(WfPackageStatus.PUBLISHED);
+        assertThat(packageDmns.findByPackage(draft.id()))
+                .extracting(com.ethiopiaone.integration.customwf.domain.model.WfPackageDmn::dmnId)
+                .as("the published package pins the PUBLISHED row of the key, not the draft it was authored on")
+                .containsExactly(v1.id());
+        assertThat(dmns.findById(v2.id()).orElseThrow().status()).isEqualTo("DRAFT");
+    }
+
+    @Test
+    void publishingIsRejectedWhenNoVersionOfTheReferencedDmnKeyIsPublished() {
+        CustomWfDmnService dmnService = new CustomWfDmnService(dmns, new DmnXmlParser());
+        CustomWfDmn v1 = dmnService.saveDraft(null, null, resource(SERVICE_FEE_DMN));
+        dmnService.deactivate(v1.id());
+
+        WfPackage draft = passportDraft();
+        bindAll(draft.id());
+
+        assertThatThrownBy(() -> service.publish(draft.id()))
+                .isInstanceOf(CustomWorkflowException.class)
+                .hasMessageContaining("is not published");
+    }
+
+    @Test
+    void publishingSucceedsWhenTheReferencedFormKeyAlreadyHasAPublishedVersion() {
+        // v1 of the intake form is live; v2 is the DRAFT the author is shipping
+        // with this package version. The key is resolvable, so the package is
+        // publishable — publishing promotes v2 and retires v1.
+        WfPackage v1Package = service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
+                List.of(resource(SERVICE_FEE_DMN)), List.of(intakeForm()));
+        Long v1FormId = packageForms.findByPackage(v1Package.id()).get(0).formId();
+        bindAll(v1Package.id());
+        publishDmns(v1Package.id());
+        service.publish(v1Package.id());
+        assertThat(requireForm(v1FormId).status()).isEqualTo(FormDefinitionStatus.PUBLISHED);
+
+        WfPackage v2Package = service.createDraft(PACKAGE_KEY, "Passport", resource(PASSPORT_BPMN),
+                List.of(resource(SERVICE_FEE_DMN)), List.of(intakeForm()));
+        Long v2FormId = packageForms.findByPackage(v2Package.id()).get(0).formId();
+        FormDefinition v2Form = requireForm(v2FormId);
+        assertThat(v2Form.status()).isEqualTo(FormDefinitionStatus.DRAFT);
+        assertThat(v2Form.formKey()).isEqualTo("PASSPORT_INTAKE");
+
+        bindAll(v2Package.id());
+        publishDmns(v2Package.id());
+        WfPackage published = service.publish(v2Package.id());
+
+        assertThat(published.status()).isEqualTo(WfPackageStatus.PUBLISHED);
+        assertThat(requireForm(v2FormId).status()).isEqualTo(FormDefinitionStatus.PUBLISHED);
+        assertThat(requireForm(v1FormId).status()).isEqualTo(FormDefinitionStatus.RETIRED);
+    }
+
     @Test
     void aUserTaskNamingAFormKeyNothingCanResolveFailsValidation() {
         // The package ships a form, so there IS something to resolve against -
@@ -590,6 +673,21 @@ class WfPackageServiceTest {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /**
+     * Promotes the package's attached DRAFT DMN rows to PUBLISHED, as the DMN
+     * API would. Since the publish gate is key-level (P7), a package whose DMN
+     * has never been published is refused; these fixtures publish it first.
+     */
+    private void publishDmns(Long packageId) {
+        CustomWfDmnService dmnService = new CustomWfDmnService(dmns, new DmnXmlParser());
+        for (WfPackageDmn link : packageDmns.findByPackage(packageId)) {
+            CustomWfDmn dmn = dmns.findById(link.dmnId()).orElseThrow();
+            if (!"PUBLISHED".equals(dmn.status())) {
+                dmnService.publish(dmn.id());
+            }
+        }
+    }
 
     /** Promotes a seeded DRAFT form to PUBLISHED, as the forms API would. */
     private void publishForm(FormDefinition form) {

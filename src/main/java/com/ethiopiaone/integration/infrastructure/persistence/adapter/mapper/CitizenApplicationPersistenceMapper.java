@@ -88,6 +88,8 @@ public class CitizenApplicationPersistenceMapper {
                 .bpmnProcessId(domain.getBpmnProcessId())
                 .engineType(domain.getEngineType())
                 .customInstanceKey(domain.getCustomInstanceKey())
+                .formDefinitionId(domain.getFormDefinitionId())
+                .formVersion(domain.getFormVersion())
                 .build();
     }
 
@@ -156,6 +158,8 @@ public class CitizenApplicationPersistenceMapper {
                 .bpmnProcessId(entity.getBpmnProcessId())
                 .engineType(entity.getEngineType())
                 .customInstanceKey(entity.getCustomInstanceKey())
+                .formDefinitionId(entity.getFormDefinitionId())
+                .formVersion(entity.getFormVersion())
                 .build();
     }
 

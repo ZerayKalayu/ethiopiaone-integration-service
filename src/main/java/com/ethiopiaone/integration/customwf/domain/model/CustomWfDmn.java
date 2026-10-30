@@ -22,6 +22,7 @@ public record CustomWfDmn(
         Integer version,
         String dmnXml,
         List<String> decisionIds,
+        String status,
         boolean active,
         LocalDateTime deployedAt
 ) {

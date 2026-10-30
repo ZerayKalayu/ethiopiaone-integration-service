@@ -57,12 +57,10 @@ public class SecurityConfig {
                         // for the same reason - URL-level permitAll alone would leave
                         // them rejecting anonymous callers with 403.
                         .requestMatchers("/api/v1/forms/**", "/api/v1/packages/**").permitAll()
-                        // The modeler's post-publish "Bind to service?" prompt (D5/P4c)
-                        // lists catalog services in a dropdown, and that tool has no
-                        // login - so the bare LIST read is open. Only names/codes are
-                        // exposed (no schemas, no form definitions); every other
-                        // /api/v1/catalog/** path - categories, service-types,
-                        // form-schema, and all catalog writes - keeps its token.
+                        // The modeler's Service / Service type pickers are a desktop-style
+                        // tool with no login, so the read-only type list for a service must be
+                        // open too (codes + display names only, no writes).
+                        .requestMatchers(HttpMethod.GET, "/api/v1/catalog/service-types").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/catalog/services").permitAll()
                         .anyRequest().authenticated()
                 )

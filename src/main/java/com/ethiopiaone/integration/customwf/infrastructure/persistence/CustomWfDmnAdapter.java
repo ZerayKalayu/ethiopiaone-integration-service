@@ -42,8 +42,18 @@ public class CustomWfDmnAdapter implements CustomWfDmnRepository {
     }
 
     @Override
-    public Optional<CustomWfDmn> findByDmnKeyAndActiveTrue(String dmnKey) {
-        return repo.findByDmnKeyAndActiveTrue(dmnKey).map(CustomWfDmnAdapter::toDomain);
+    public Optional<CustomWfDmn> findByDmnKeyAndStatus(String dmnKey, String status) {
+        return repo.findByDmnKeyAndStatus(dmnKey, status).map(CustomWfDmnAdapter::toDomain);
+    }
+
+    @Override
+    public List<CustomWfDmn> lockByDmnKey(String dmnKey) {
+        return repo.lockByDmnKey(dmnKey).stream().map(CustomWfDmnAdapter::toDomain).toList();
+    }
+
+    @Override
+    public void flush() {
+        repo.flush();
     }
 
     static CustomWfDmnJpaEntity toEntity(CustomWfDmn d) {
@@ -55,13 +65,14 @@ public class CustomWfDmnAdapter implements CustomWfDmnRepository {
                 .version(d.version())
                 .dmnXml(d.dmnXml())
                 .decisionIds(d.decisionIds())
+                .status(d.status())
                 .active(d.active())
-                .deployedAt(d.deployedAt() == null ? java.time.LocalDateTime.now() : d.deployedAt())
+                .deployedAt(d.deployedAt())
                 .build();
     }
 
     static CustomWfDmn toDomain(CustomWfDmnJpaEntity e) {
         return new CustomWfDmn(e.getId(), e.getDmnKey(), e.getName(), e.getNamespace(),
-                e.getVersion(), e.getDmnXml(), e.getDecisionIds(), e.isActive(), e.getDeployedAt());
+                e.getVersion(), e.getDmnXml(), e.getDecisionIds(), e.getStatus(), e.isActive(), e.getDeployedAt());
     }
 }
