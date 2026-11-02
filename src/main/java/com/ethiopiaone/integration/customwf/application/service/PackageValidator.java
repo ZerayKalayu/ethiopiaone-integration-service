@@ -244,10 +244,15 @@ public class PackageValidator {
     private void decisionOutcomesUnreachable(PackageDescriptor descriptor,
                                              Map<String, String> callerByDecision,
                                              List<Finding> errors) {
-        boolean branchApproves = descriptor.conditionLiterals().stream()
-                .anyMatch(literal -> APPROVAL_OUTCOME.matcher(literal).find());
-        boolean branchRejects = descriptor.conditionLiterals().stream()
-                .anyMatch(literal -> REJECTION_OUTCOME.matcher(literal).find());
+        // A default flow catches every outcome the explicit branches do not
+        // cover, so a package with one is never missing a rejection (or an
+        // approval) path through this gate.
+        boolean branchApproves = descriptor.hasDefaultFlow()
+                || descriptor.conditionLiterals().stream()
+                        .anyMatch(literal -> APPROVAL_OUTCOME.matcher(literal).find());
+        boolean branchRejects = descriptor.hasDefaultFlow()
+                || descriptor.conditionLiterals().stream()
+                        .anyMatch(literal -> REJECTION_OUTCOME.matcher(literal).find());
 
         callerByDecision.forEach((decisionId, callerElementId) ->
                 descriptor.decision(decisionId).ifPresent(decision -> {

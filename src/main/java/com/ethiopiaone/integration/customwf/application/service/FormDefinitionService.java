@@ -58,7 +58,7 @@ public class FormDefinitionService {
      *                    to upper case here because matching is case-sensitive
      */
     @Transactional
-    public FormDefinition create(UUID serviceId, String serviceType, String title,
+    public synchronized FormDefinition create(UUID serviceId, String serviceType, String title,
                                  Map<String, Object> schema,
                                  Map<String, String> variableMapping,
                                  String formKey) {
@@ -83,7 +83,7 @@ public class FormDefinitionService {
                     .orElse(existingDrafts.get(0));
             FormDefinition updated = formRepository.save(new FormDefinition(
                     d.id(), serviceId, type, key, d.version(), title, schema, variableMapping,
-                    FormDefinitionStatus.DRAFT, d.createdAt(), LocalDateTime.now()));
+                    FormDefinitionStatus.DRAFT, d.createdAt(), LocalDateTime.now(), d.fieldOrder()));
             log.info("Updated DRAFT form v{} for service {}{}", updated.version(), serviceId,
                     type == null ? "" : "/" + type);
             return updated;
@@ -98,7 +98,7 @@ public class FormDefinitionService {
         FormDefinition saved = formRepository.save(new FormDefinition(
                 null, serviceId, type, key, version, title, schema,
                 variableMapping,
-                FormDefinitionStatus.DRAFT, null, null));
+                FormDefinitionStatus.DRAFT, null, null, null));
         log.info("Created DRAFT form v{} for service {}{} ({})",
                 saved.version(), serviceId,
                 type == null ? "" : "/" + type, schema != null ? schema.size() + " fields" : "empty");
@@ -116,7 +116,7 @@ public class FormDefinitionService {
      * currently published.</p>
      */
     @Transactional
-    public FormDefinition publish(Long id) {
+    public synchronized FormDefinition publish(Long id) {
         FormDefinition form = get(id);
         if (form.status() == FormDefinitionStatus.RETIRED) {
             throw new CustomWorkflowException("Form " + id + " is RETIRED; create a new DRAFT version"
@@ -132,7 +132,8 @@ public class FormDefinitionService {
                             incumbent.formKey(),
                             incumbent.version(), incumbent.title(), incumbent.fields(),
                             incumbent.variableMapping(),
-                            FormDefinitionStatus.RETIRED, incumbent.createdAt(), now));
+                            FormDefinitionStatus.RETIRED, incumbent.createdAt(), now,
+                            incumbent.fieldOrder()));
                     log.info("Form {} of service {} retired by the publication of v{}",
                             incumbent.id(), incumbent.serviceId(), form.version());
                 });
@@ -153,7 +154,8 @@ public class FormDefinitionService {
 
         FormDefinition published = formRepository.save(new FormDefinition(
                 form.id(), form.serviceId(), form.serviceType(), form.formKey(), form.version(), form.title(),
-                form.fields(), form.variableMapping(), FormDefinitionStatus.PUBLISHED, form.createdAt(), now));
+                form.fields(), form.variableMapping(), FormDefinitionStatus.PUBLISHED, form.createdAt(), now,
+                form.fieldOrder()));
         log.info("Form {} of service {} published at v{}", id, form.serviceId(), form.version());
         return published;
     }
@@ -182,7 +184,7 @@ public class FormDefinitionService {
         FormDefinition retired = formRepository.save(new FormDefinition(
                 form.id(), form.serviceId(), form.serviceType(), form.formKey(), form.version(), form.title(),
                 form.fields(), form.variableMapping(), FormDefinitionStatus.RETIRED,
-                form.createdAt(), LocalDateTime.now()));
+                form.createdAt(), LocalDateTime.now(), form.fieldOrder()));
         log.info("Form {} of service {}{} retired", id, form.serviceId(),
                 form.serviceType() == null ? "" : "/" + form.serviceType());
         return retired;

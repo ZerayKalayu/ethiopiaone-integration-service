@@ -261,10 +261,20 @@ public class FormDefinitionController {
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<Map<String, String>> handleConflict(DataIntegrityViolationException e) {
         String msg = e.getMessage() == null ? "" : e.getMessage();
-        String body = msg.contains("uq_form_definition_service_type_draft")
-                ? "A draft already exists for this form; open and continue it"
-                : "The change conflicts with an existing record";
+        HttpStatus status;
+        String body;
+        if (msg.contains("fk_form_definition_type") || msg.contains("fk_form_definition_service")) {
+            status = HttpStatus.BAD_REQUEST;
+            body = "Unknown or invalid serviceId/serviceType: the service type must match an existing "
+                    + "public_service_type row for that service (service_type is case-sensitive).";
+        } else if (msg.contains("uq_form_definition_service_type_draft")) {
+            status = HttpStatus.CONFLICT;
+            body = "A draft already exists for this form; open and continue it";
+        } else {
+            status = HttpStatus.CONFLICT;
+            body = "The change conflicts with an existing record";
+        }
         log.warn("Data integrity violation: {}", msg);
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", body));
+        return ResponseEntity.status(status).body(Map.of("error", body));
     }
 }

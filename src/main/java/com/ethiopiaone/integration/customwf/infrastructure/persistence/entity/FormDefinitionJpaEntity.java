@@ -86,6 +86,7 @@ public class FormDefinitionJpaEntity {
      * designer‑authored sequence. When empty the default ordering
      * is the insertion order of the {@code properties} Map.
      */
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "field_order", columnDefinition = "jsonb")
     private List<String> fieldOrder;
 }

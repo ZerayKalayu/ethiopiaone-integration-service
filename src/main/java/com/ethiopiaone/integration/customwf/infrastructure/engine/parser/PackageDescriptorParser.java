@@ -104,7 +104,8 @@ public class PackageDescriptorParser {
                 sortedByElementId(serviceTasks, ServiceTaskDescriptor::elementId),
                 conditionVariables(model),
                 conditionLiterals(model),
-                decisions(dmnXmls));
+                decisions(dmnXmls),
+                model.flows().values().stream().anyMatch(CustomWfSequenceFlow::defaultFlow));
     }
 
     private static <T> List<T> sortedByElementId(List<T> tasks, Function<T, String> elementId) {
@@ -363,7 +364,8 @@ public class PackageDescriptorParser {
                                     List<ServiceTaskDescriptor> serviceTasks,
                                     List<String> conditionVariables,
                                     List<String> conditionLiterals,
-                                    List<DecisionDescriptor> decisions) {
+                                    List<DecisionDescriptor> decisions,
+                                      boolean hasDefaultFlow) {
 
         public PackageDescriptor {
             userTasks = userTasks == null ? List.of() : List.copyOf(userTasks);

@@ -240,7 +240,23 @@ public class FormSchemaService {
                                                           boolean required) {
         FormFieldDefinition fd = new FormFieldDefinition();
         fd.setKey(key);
-        fd.setLabel(raw.get("title") instanceof String title && !title.isBlank() ? title : key);
+        String title = raw.get("title") instanceof String t ? t : null;
+        String description = raw.get("description") instanceof String d ? d : null;
+        String dateLabel = raw.get("x-form-js-date-label") instanceof String dl ? dl
+                : (raw.get("dateLabel") instanceof String dl2 ? dl2 : null);
+        String label = title;
+        if (label == null || label.isBlank() || label.equals(key)) {
+            if (dateLabel != null && !dateLabel.isBlank()) {
+                label = dateLabel;
+            } else if (description != null && !description.isBlank()) {
+                label = description;
+            } else if (title != null && !title.isBlank()) {
+                label = title;
+            } else {
+                label = key;
+            }
+        }
+        fd.setLabel(label);
         fd.setType(deriveType(raw));
         fd.setRequired(required);
         if (raw.get("enum") instanceof List<?> choices) {

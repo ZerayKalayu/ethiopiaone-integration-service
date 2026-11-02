@@ -2,6 +2,7 @@ package com.ethiopiaone.integration.customwf.domain.model;
 
 import com.ethiopiaone.integration.customwf.domain.enums.FormDefinitionStatus;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -40,8 +41,38 @@ public record FormDefinition(
         // label arrives as `null`, not as an absent key). Filtering here turns a
         // client payload into a 500 the caller cannot act on into a stored form
         // that simply has no value for that field.
+        if (fieldOrder == null || fieldOrder.isEmpty()) {
+            fieldOrder = fieldOrderFrom(fields);
+        }
         fields = nullSafeValues(fields);
         variableMapping = nullSafeEntries(variableMapping);
+    }
+
+    public FormDefinition(Long id, UUID serviceId, String serviceType, String formKey, Integer version,
+                          String title, Map<String, Object> fields, Map<String, String> variableMapping,
+                          FormDefinitionStatus status, LocalDateTime createdAt, LocalDateTime updatedAt) {
+        this(id, serviceId, serviceType, formKey, version, title, fields, variableMapping, status,
+                createdAt, updatedAt, null);
+    }
+
+    /**
+     * The designer-authored field sequence, read off the schema
+     * {@code properties} before {@link #nullSafeValues(Map)} rebuilds the map
+     * (that rebuild does not preserve insertion order). {@code null} when the
+     * schema has no {@code properties} object.
+     */
+    private static List<String> fieldOrderFrom(Map<String, Object> schema) {
+        if (schema == null) {
+            return null;
+        }
+        if (schema.get("properties") instanceof Map<?, ?> properties) {
+            List<String> keys = properties.keySet().stream()
+                    .filter(java.util.Objects::nonNull)
+                    .map(String::valueOf)
+                    .toList();
+            return keys.isEmpty() ? null : List.copyOf(keys);
+        }
+        return null;
     }
 
     private static Map<String, Object> nullSafeValues(Map<String, Object> source) {
