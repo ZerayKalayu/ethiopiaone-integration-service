@@ -2,6 +2,8 @@
 package com.ethiopiaone.integration.infrastructure.web.controller.advice;
 
 import com.ethiopiaone.integration.domain.exception.*;
+import com.ethiopiaone.integration.infrastructure.web.exception.MultiFileErrorCode;
+import com.ethiopiaone.integration.infrastructure.web.exception.MultiFileException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.*;
@@ -189,6 +191,29 @@ public class GlobalExceptionHandler {
         log.warn("Data integrity violation: {}", ex.getMessage());
         return error(HttpStatus.CONFLICT,
                 "The change conflicts with an existing record. It may already exist.");
+    }
+
+    /**
+     * A refused multi-file upload. The enum carries the HTTP status (413 for
+     * size, 415 for type, 409 for a duplicate, ...) so the UI can tell "your
+     * file is too big" apart from a server fault, and the stable code lets it
+     * react without parsing prose.
+     */
+    @ExceptionHandler(MultiFileException.class)
+    public ResponseEntity<Map<String, Object>> handleMultiFile(MultiFileException ex) {
+        MultiFileErrorCode code = ex.getErrorCode();
+        HttpStatus status = HttpStatus.resolve(code.getHttpStatus());
+        if (status == null) {
+            status = HttpStatus.BAD_REQUEST;
+        }
+        log.warn("Multi-file upload rejected [{}]: {}", code.getCode(), ex.getMessage());
+        return ResponseEntity.status(status).body(Map.of(
+                "timestamp", LocalDateTime.now().toString(),
+                "applicationStatus", status.value(),
+                "error", status.getReasonPhrase(),
+                "code", code.getCode(),
+                "message", ex.getMessage()
+        ));
     }
 
     @ExceptionHandler(Exception.class)

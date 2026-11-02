@@ -32,6 +32,14 @@ spring:
     baseline-on-migrate: true
     validate-on-migrate: true
 
+  # Multi-file uploads POST whole batches through the API (the single-file path
+  # PUTs straight to MinIO with a presigned URL and never touches this limit).
+  # Keep the request limit under the edge proxy's client_max_body_size (25 MB).
+  servlet:
+    multipart:
+      max-file-size: 25MB
+      max-request-size: 25MB
+
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}
