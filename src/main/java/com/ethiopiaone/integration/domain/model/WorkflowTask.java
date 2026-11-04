@@ -25,6 +25,7 @@ public class WorkflowTask {
     private String businessKey;
     private String assignee;
     private String requiredRole;
+    private String formKey;
     private List<String> candidateGroups;
     private WorkflowTaskState state;
     private LocalDateTime createdAt;

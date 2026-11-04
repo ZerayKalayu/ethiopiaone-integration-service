@@ -5,13 +5,16 @@ import com.ethiopiaone.integration.application.port.out.WorkflowInstanceReposito
 import com.ethiopiaone.integration.application.port.out.WorkflowTaskRepository;
 import com.ethiopiaone.integration.domain.enums.WorkflowTaskState;
 import com.ethiopiaone.integration.domain.exception.CitizenApplicationNotFoundException;
+import com.ethiopiaone.integration.domain.exception.FormValidationException;
 import com.ethiopiaone.integration.domain.exception.InsufficientWorkflowRoleException;
 import com.ethiopiaone.integration.domain.exception.LegacyEngineRetiredException;
 import com.ethiopiaone.integration.domain.exception.WorkflowTaskNotFoundException;
 import com.ethiopiaone.integration.domain.model.CitizenApplication;
 import com.ethiopiaone.integration.domain.model.WorkflowTask;
+import com.ethiopiaone.integration.domain.model.form.FormSchema;
 import com.ethiopiaone.integration.infrastructure.web.dto.workflow.WorkflowTaskWorklistResponse;
 import com.ethiopiaone.integration.infrastructure.web.mapper.WorkflowWebMapper;
+import com.ethiopiaone.integration.customwf.application.service.CustomWfTaskHistoryService;
 import com.ethiopiaone.integration.customwf.domain.model.CustomWfInstance;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +40,7 @@ public class WorkflowTaskService {
     private final com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceRepository customInstanceRepository;
     private final com.ethiopiaone.integration.customwf.application.service.CustomWorkflowEngineService customEngine;
     private final CustomWorkflowDomainAdvancementService customWorkflowDomainAdvancementService;
+    private final CustomWfTaskHistoryService customWfTaskHistoryService;
 
     public List<WorkflowTask> getOpenTasks() {
         List<WorkflowTask> tasks = new java.util.ArrayList<>(taskRepository.findAllOpen());
@@ -276,7 +280,12 @@ public class WorkflowTaskService {
     }
 
     @Transactional
-    public WorkflowTask completeTask(long userTaskKey, Map<String, Object> variables, String changedBy) {
+    public WorkflowTask completeTask(
+            long userTaskKey,
+            Map<String, Object> variables,
+            String changedBy,
+            String callerUsername
+    ) {
         Optional<WorkflowTask> legacy = taskRepository.findByUserTaskKey(userTaskKey);
         if (legacy.isPresent()) {
             WorkflowTask task = legacy.get();
@@ -286,24 +295,58 @@ public class WorkflowTaskService {
         com.ethiopiaone.integration.customwf.domain.model.CustomWfTask customTask =
                 customTaskRepository.findById(userTaskKey)
                         .orElseThrow(() -> new WorkflowTaskNotFoundException(userTaskKey));
+
+        // 409: already completed.
+        if (customTask.state() == com.ethiopiaone.integration.customwf.domain.enums.CustomWfTaskState.COMPLETED) {
+            throw new IllegalStateException("Task " + userTaskKey + " is already completed");
+        }
+
+        // 403: the authenticated caller must be able to act on the task.
+        enforceRole(toEphemeralTask(customTask), callerUsername);
+
         String actor = changedBy != null && !changedBy.isBlank()
                 ? changedBy
-                : customTask.assignee();
-        if (actor != null && !actor.isBlank()) {
-            enforceRole(toEphemeralTask(customTask), actor);
+                : (callerUsername != null && !callerUsername.isBlank() ? callerUsername : customTask.assignee());
+
+        Map<String, Object> toStore = variables == null ? Map.of() : variables;
+
+        // Form-driven path (default for tasks carrying a published form) or the
+        // legacy raw-JSON path, which is restricted to the ADMIN/debug role.
+        String formKey = customTask.formKey();
+        if (formKey != null && !formKey.isBlank()) {
+            Optional<FormSchema> schema = formSchemaService.schemaForFormKey(formKey);
+            if (schema.isPresent()) {
+                toStore = formSchemaService.validateTaskVariables(schema.get(), variables);
+            } else {
+                // formKey referenced but no published form: raw path, admin only.
+                requireAdmin(callerUsername);
+            }
+        } else {
+            requireAdmin(callerUsername);
         }
-        customEngine.completeTask(userTaskKey, variables);
-        // Domain bridge: the custom engine moves its own token, so carry the
-        // completion into the citizen application status and task notes via
-        // the shared advancement service (same pattern as citizenResubmit and
-        // CustomWorkflowController.completeTask).
+
+        customEngine.completeTask(userTaskKey, toStore);
+
+        // Record completion history (completedBy, completedAt, submitted values).
+        String businessKey = customInstanceRepository.findById(customTask.instanceId())
+                .map(CustomWfInstance::businessKey).orElse(null);
+        customWfTaskHistoryService.recordCompletion(customTask, businessKey, actor, toStore);
+
+        // Domain bridge into citizen application status / task notes.
         advanceCustomDomain(
                 businessKeyForTask(customTask),
                 customTask.elementId(),
                 customTask.candidateGroups(),
                 actor,
-                variables);
+                toStore);
+
         return toEphemeralTask(customTaskRepository.findById(userTaskKey).orElse(customTask));
+    }
+
+    private void requireAdmin(String username) {
+        if (username == null || !workflowProperties.isSuperAdmin(username)) {
+            throw new InsufficientWorkflowRoleException(username == null ? "anonymous" : username, "SUPER_ADMIN");
+        }
     }
 
     @Transactional
@@ -544,6 +587,7 @@ public class WorkflowTaskService {
                 .businessKey(businessKeyForTask(task))
                 .assignee(task.assignee())
                 .requiredRole(splitFirst(task.candidateGroups()))
+                .formKey(task.formKey())
                 .candidateGroups(parseCandidateGroups(task.candidateGroups()))
                 .state(mapCustomTaskState(task.state()))
                 .createdAt(task.createdAt())

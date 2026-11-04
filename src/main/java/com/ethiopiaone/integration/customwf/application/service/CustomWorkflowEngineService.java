@@ -461,14 +461,18 @@ public class CustomWorkflowEngineService {
                 finishIfNoActiveTokens(instance);
             }
             case EXCLUSIVE_GATEWAY -> {
-                Map<String, Object> latestVars = instanceRepository.findById(instance.id())
-                        .map(CustomWfInstance::variables).orElse(instance.variables());
-                String chosen = chooseOutgoingFlow(node, latestVars, model);
-                tokenRepository.save(token.withCompleted());
-                eventNotifier.publish(CustomWfTokenEvent.completed(instance.instanceKey(),
-                        token.elementId(), token.elementType()));
-                List<String> route = List.of(chosen);
-                completeAndTake(instance, model, token, node, route, depth);
+                try {
+                    Map<String, Object> latestVars = instanceRepository.findById(instance.id())
+                            .map(CustomWfInstance::variables).orElse(instance.variables());
+                    String chosen = chooseOutgoingFlow(node, latestVars, model);
+                    tokenRepository.save(token.withCompleted());
+                    eventNotifier.publish(CustomWfTokenEvent.completed(instance.instanceKey(),
+                            token.elementId(), token.elementType()));
+                    List<String> route = List.of(chosen);
+                    completeAndTake(instance, model, token, node, route, depth);
+                } catch (RuntimeException ex) {
+                    throw ex;
+                }
             }
             case PARALLEL_GATEWAY -> handleParallelGateway(instance, model, token, node, depth);
             case SERVICE_TASK -> {
@@ -632,25 +636,87 @@ case PARALLEL_GATEWAY -> handleParallelGateway(instance, model, token, target, d
 
     private String chooseOutgoingFlow(CustomWfFlowNode gateway, Map<String, Object> variables,
                                       CustomWfProcessModel model) {
-        for (String flowId : gateway.outgoingFlowIds()) {
+        // Evaluate conditional outgoing flows in document order; first match wins
+        List<String> outgoing = gateway.outgoingFlowIds();
+        if (outgoing == null) {
+            outgoing = List.of();
+        }
+        for (String flowId : outgoing) {
             CustomWfSequenceFlow flow = model.flow(flowId).orElseThrow();
             if (flow.defaultFlow()) {
                 continue;
             }
-            if (flow.condition() == null || ConditionEvaluator.evaluate(flow.condition(), variables)) {
-                return flowId;
+            try {
+                if (ConditionEvaluator.evaluate(flow.condition(), variables)) {
+                    return flowId;
+                }
+            } catch (IllegalArgumentException ex) {
+                // A condition references a variable that is not set: surface it
+                // with gateway and flow context instead of a generic branch error.
+                throw new CustomWorkflowException(
+                        "Exclusive gateway '" + gateway.id() + "' flow '" + flow.id()
+                                + "': " + ex.getMessage());
             }
         }
-        // Fall back to default flow if present.
-        Optional<CustomWfSequenceFlow> defaults = gateway.outgoingFlowIds().stream()
+        // If none match, take the flow named by the gateway's BPMN default attribute
+        if (gateway.defaultFlowId() != null && !gateway.defaultFlowId().isBlank()) {
+            if (model.flow(gateway.defaultFlowId()).isPresent()) {
+                return gateway.defaultFlowId();
+            }
+        }
+        // Also check for default flow marked on sequence flow
+        Optional<CustomWfSequenceFlow> defaults = outgoing.stream()
                 .map(model::flow)
                 .filter(Optional::isPresent)
                 .map(Optional::get)
                 .filter(CustomWfSequenceFlow::defaultFlow)
                 .findFirst();
-        return defaults.map(CustomWfSequenceFlow::id)
-                .orElseThrow(() -> new CustomWorkflowException(
-                        "Exclusive gateway '" + gateway.id() + "' has no matching branch and no default flow"));
+        if (defaults.isPresent()) {
+            return defaults.get().id();
+        }
+        // Before the generic "no matching branch" error, report any condition
+        // variable that is missing from the instance variables, naming the
+        // variable, the gateway, and the flow whose condition references it.
+        for (String flowId : outgoing) {
+            CustomWfSequenceFlow flow = model.flow(flowId).orElseThrow();
+            if (flow.defaultFlow() || flow.condition() == null || flow.condition().isBlank()) {
+                continue;
+            }
+            for (String ref : referencedVariables(flow.condition())) {
+                if (variables == null || !variables.containsKey(ref)) {
+                    throw new CustomWorkflowException(
+                            "Exclusive gateway '" + gateway.id() + "' flow '" + flow.id()
+                                    + "': condition variable '" + ref + "' is not set. "
+                                    + "Available variables: " + variableNames(variables));
+                }
+            }
+        }
+        throw new CustomWorkflowException(
+                "Exclusive gateway '" + gateway.id() + "' has no matching branch and no default flow");
+    }
+
+    private static Set<String> referencedVariables(String expression) {
+        Set<String> vars = new LinkedHashSet<>();
+        if (expression == null) {
+            return vars;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\\b([A-Za-z_][A-Za-z0-9_]*)\\b").matcher(expression);
+        while (m.find()) {
+            String name = m.group(1);
+            if (!Set.of("and", "or", "not", "true", "false", "null").contains(name.toLowerCase())) {
+                vars.add(name);
+            }
+        }
+        return vars;
+    }
+
+    private static String variableNames(Map<String, Object> variables) {
+        if (variables == null || variables.isEmpty()) {
+            return "<none>";
+        }
+        return variables.keySet().stream().sorted()
+                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     private void finishIfNoActiveTokens(CustomWfInstance instance) {

@@ -8,6 +8,8 @@ import com.ethiopiaone.integration.customwf.domain.model.FormDefinition;
 import com.ethiopiaone.integration.customwf.domain.model.WfPackageForm;
 import com.ethiopiaone.integration.customwf.domain.enums.WfPackageStatus;
 import com.ethiopiaone.integration.domain.exception.CitizenApplicationValidationException;
+import com.ethiopiaone.integration.domain.exception.FormFieldError;
+import com.ethiopiaone.integration.domain.exception.FormValidationException;
 import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
 import com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository;
 import com.ethiopiaone.integration.domain.model.form.FormFieldDefinition;
@@ -109,6 +111,18 @@ public class FormSchemaService {
      */
     public Optional<FormDefinition> resolvePublishedForm(UUID serviceId, String serviceType) {
         return resolvePublishedFormFromDb(serviceId, serviceType);
+    }
+
+    /**
+     * Resolves the PUBLISHED form behind a task's {@code formKey} (V45) and
+     * flattens it into a {@link FormSchema} used to validate task-completion
+     * variables. Empty when the key has no published row.
+     */
+    public Optional<FormSchema> schemaForFormKey(String formKey) {
+        if (formKey == null || formKey.isBlank()) {
+            return Optional.empty();
+        }
+        return formDefinitionRepository.findPublishedForKey(formKey).map(this::toFormSchema);
     }
 
     private Optional<FormSchema> resolveFromDb(UUID serviceId, String serviceType) {
@@ -262,6 +276,11 @@ public class FormSchemaService {
         if (raw.get("enum") instanceof List<?> choices) {
             fd.setAllowedValues(choices.stream().map(String::valueOf).toList());
         }
+        if (raw.get("x-required-when") instanceof Map<?, ?> cond) {
+            Map<String, Object> requiredWhen = new java.util.LinkedHashMap<>();
+            cond.forEach((k, v) -> requiredWhen.put(String.valueOf(k), v));
+            fd.setRequiredWhen(requiredWhen);
+        }
         if (raw.get("maxLength") instanceof Number maxLength) {
             fd.setMaxLength(maxLength.intValue());
         }
@@ -376,6 +395,168 @@ public class FormSchemaService {
             Map<String, Object> serviceFormData
     ) {
         validateServiceFormData(null, serviceId, serviceCategory, null, serviceFormData);
+    }
+
+    /**
+     * Validates task-completion variables against a form schema and coerces them
+     * into the typed values that should be stored as top-level process variables.
+     *
+     * <ul>
+     *   <li>Keys not present in the schema are rejected (no overwriting of
+     *       {@code applicationId}, {@code formData} or other process variables).</li>
+     *   <li>Required fields must be present; a field carrying
+     *       {@code x-required-when} is required only when all its condition
+     *       entries match the current variables.</li>
+     *   <li>Values are coerced per type: {@code "true"/"false"} strings become
+     *       {@link Boolean} for checkbox/radio fields, numeric strings become
+     *       {@link Number}.</li>
+     * </ul>
+     *
+     * @return the coerced, schema-scoped variable map (top-level process
+     *         variables). Never mutates the input.
+     * @throws FormValidationException with field-level errors on any violation.
+     */
+    public Map<String, Object> validateTaskVariables(
+            FormSchema schema,
+            Map<String, Object> variables
+    ) {
+        java.util.List<FormFieldError> errors = new java.util.ArrayList<>();
+        Map<String, Object> coerced = new java.util.LinkedHashMap<>();
+
+        java.util.Set<String> schemaKeys = schema.getFields().stream()
+                .map(FormFieldDefinition::getKey)
+                .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+
+        // Reject keys that are not part of the form schema.
+        if (variables != null) {
+            for (String key : variables.keySet()) {
+                if (!schemaKeys.contains(key)) {
+                    errors.add(new FormFieldError(key,
+                            "Field '" + key + "' is not part of the form schema"));
+                }
+            }
+        }
+
+        for (FormFieldDefinition field : schema.getFields()) {
+            Object value = variables == null ? null : variables.get(field.getKey());
+
+            boolean required = field.isRequired();
+            if (field.getRequiredWhen() != null && !field.getRequiredWhen().isEmpty()) {
+                boolean met = field.getRequiredWhen().entrySet().stream()
+                        .allMatch(e -> java.util.Objects.deepEquals(
+                                variables == null ? null : variables.get(e.getKey()), e.getValue()));
+                if (met) {
+                    required = true;
+                }
+            }
+
+            if (required && isBlank(value)) {
+                errors.add(new FormFieldError(field.getKey(),
+                        "Required field '" + field.getKey() + "' is missing"));
+                continue;
+            }
+            if (value == null) {
+                continue;
+            }
+
+            Object cv = coerceField(field, value, errors);
+            if (cv != null) {
+                coerced.put(field.getKey(), cv);
+            }
+        }
+
+        if (!errors.isEmpty()) {
+            throw new FormValidationException(errors);
+        }
+        return coerced;
+    }
+
+    private static boolean isBlank(Object value) {
+        if (value == null) {
+            return true;
+        }
+        if (value instanceof String s) {
+            return s.isBlank();
+        }
+        return false;
+    }
+
+    /**
+     * Coerces a submitted value to the field's declared type, recording a
+     * field-level error on failure and returning null so the value is not
+     * stored.
+     */
+    private Object coerceField(
+            FormFieldDefinition field,
+            Object value,
+            java.util.List<FormFieldError> errors
+    ) {
+        return switch (field.getType()) {
+            case BOOLEAN -> {
+                if (value instanceof Boolean) {
+                    yield value;
+                }
+                if (value instanceof String s) {
+                    if ("true".equalsIgnoreCase(s) || "false".equalsIgnoreCase(s)) {
+                        yield Boolean.parseBoolean(s);
+                    }
+                    errors.add(new FormFieldError(field.getKey(),
+                            "Field '" + field.getKey() + "' must be a boolean"));
+                    yield null;
+                }
+                errors.add(new FormFieldError(field.getKey(),
+                        "Field '" + field.getKey() + "' must be a boolean"));
+                yield null;
+            }
+            case NUMBER -> {
+                if (value instanceof Number) {
+                    yield value;
+                }
+                if (value instanceof String s) {
+                    try {
+                        yield parseNumber(s);
+                    } catch (NumberFormatException ex) {
+                        errors.add(new FormFieldError(field.getKey(),
+                                "Field '" + field.getKey() + "' must be a number"));
+                        yield null;
+                    }
+                }
+                errors.add(new FormFieldError(field.getKey(),
+                        "Field '" + field.getKey() + "' must be a number"));
+                yield null;
+            }
+            case TEXT, DATE -> {
+                if (value instanceof String) {
+                    yield value;
+                }
+                errors.add(new FormFieldError(field.getKey(),
+                        "Field '" + field.getKey() + "' must be text"));
+                yield null;
+            }
+            case ENUM -> {
+                if (value instanceof String s) {
+                    if (field.getAllowedValues().isEmpty()
+                            || field.getAllowedValues().contains(s)) {
+                        yield s;
+                    }
+                    errors.add(new FormFieldError(field.getKey(),
+                            "Field '" + field.getKey() + "' must be one of "
+                                    + field.getAllowedValues()));
+                    yield null;
+                }
+                errors.add(new FormFieldError(field.getKey(),
+                        "Field '" + field.getKey() + "' must be text"));
+                yield null;
+            }
+            case FILE -> value;
+        };
+    }
+
+    private static Number parseNumber(String s) {
+        if (s.contains(".")) {
+            return Double.parseDouble(s);
+        }
+        return Long.parseLong(s);
     }
 
     public Map<String, Object> expandToProcessVariables(

@@ -6,8 +6,8 @@ import com.ethiopiaone.integration.domain.model.SubmissionFile;
 import com.ethiopiaone.integration.infrastructure.storage.MinioProperties;
 import com.ethiopiaone.integration.infrastructure.storage.MinioStorageService;
 import com.ethiopiaone.integration.infrastructure.web.dto.multifile.MultiFileFileMetaResponse;
-import com.ethiopiaone.integration.infrastructure.web.exception.MultiFileErrorCode;
-import com.ethiopiaone.integration.infrastructure.web.exception.MultiFileException;
+import com.ethiopiaone.integration.domain.exception.MultiFileErrorCode;
+import com.ethiopiaone.integration.domain.exception.MultiFileException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -16,6 +16,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
@@ -32,14 +33,9 @@ import java.util.UUID;
  *
  * <p>One request carries every file the citizen picked for one form field. Each
  * file is validated, hashed (SHA-256, for duplicate detection), written to
- * MinIO under {@code applications/{submissionId}/multi/{fieldKey}/} and
+ * MinIO under {@code applications/{submissionId}/} (matching single-file path) and
  * recorded in the upload ledger so the apply page can list and delete it before
  * the application is submitted.</p>
- *
- * <p>The ledger is deliberately separate from {@code uploaded_documents}: the
- * reviewer screens read that table, and it is filled from the submit payload
- * once the citizen actually submits. An abandoned draft therefore never shows
- * up as a submitted document.</p>
  */
 @Slf4j
 @Service
@@ -61,9 +57,10 @@ public class MultiFileUploadService {
             MultiFileLimits limits,
             String uploadedBy
     ) {
-        validator.validate(fieldKey, files, limits);
+        String effectiveKey = (fieldKey != null && !fieldKey.isBlank()) ? fieldKey : "attachments";
+        validator.validate(effectiveKey, files, limits);
 
-        List<SubmissionFile> existing = fileRepository.findBySubmissionIdAndFieldKey(submissionId, fieldKey);
+        List<SubmissionFile> existing = fileRepository.findBySubmissionIdAndFieldKey(submissionId, effectiveKey);
         assertCapacity(existing, files, limits);
 
         List<SubmissionFile> pending = new ArrayList<>(files.size());
@@ -80,7 +77,7 @@ public class MultiFileUploadService {
             }
 
             String originalName = displayName(file);
-            String storedName = objectName(submissionId, fieldKey, originalName);
+            String storedName = objectName(submissionId, effectiveKey, originalName);
             String contentType = contentTypeOf(file);
 
             minioService.uploadFile(storedName, new ByteArrayInputStream(content), content.length, contentType);
@@ -88,7 +85,7 @@ public class MultiFileUploadService {
             pending.add(new SubmissionFile(
                     UUID.randomUUID(),
                     submissionId,
-                    fieldKey,
+                    effectiveKey,
                     originalName,
                     storedName,
                     contentType,
@@ -105,7 +102,7 @@ public class MultiFileUploadService {
                 .toList();
 
         log.info("Multi-file upload submissionId={} fieldKey={} files={} user={}",
-                submissionId, fieldKey, saved.size(), uploadedBy);
+                submissionId, effectiveKey, saved.size(), uploadedBy);
         return saved;
     }
 
@@ -122,19 +119,41 @@ public class MultiFileUploadService {
     // ── Delete ────────────────────────────────────────────────────────────────
 
     @Transactional
-    public void deleteFile(UUID submissionId, UUID fileId) {
+    public void deleteFile(UUID submissionId, UUID fileId, String deletedBy) {
         SubmissionFile file = fileRepository.findById(fileId)
                 .filter(candidate -> candidate.submissionId().equals(submissionId))
+                .filter(candidate -> candidate.uploadedBy().equals(deletedBy))
                 .orElseThrow(() -> new MultiFileException(
-                        "No uploaded file " + fileId + " on this submission.",
+                        "No uploaded file " + fileId + " on this submission, or you are not the owner.",
                         MultiFileErrorCode.FILE_NOT_FOUND));
 
-        // MinIO first, then the ledger row: a row pointing at a deleted object
-        // would be an entry the UI can no longer remove. MinioStorageService
-        // logs (rather than throws) a failed removal, so the row still goes.
         minioService.deleteFile(file.storedName());
         fileRepository.deleteById(fileId);
-        log.info("Multi-file delete submissionId={} fileId={}", submissionId, fileId);
+        log.info("Multi-file delete submissionId={} fileId={} user={}", submissionId, fileId, deletedBy);
+    }
+
+    // ── Download ──────────────────────────────────────────────────────────────
+
+    @Transactional(readOnly = true)
+    public SubmissionFile getFileMetadata(UUID submissionId, UUID fileId, String requester) {
+        return fileRepository.findById(fileId)
+                .filter(candidate -> candidate.submissionId().equals(submissionId))
+                .filter(candidate -> candidate.uploadedBy() == null || candidate.uploadedBy().equals(requester))
+                .orElseThrow(() -> new MultiFileException(
+                        "No uploaded file " + fileId + " on this submission, or you are not the owner.",
+                        MultiFileErrorCode.FILE_NOT_FOUND));
+    }
+
+    @Transactional(readOnly = true)
+    public InputStream downloadFile(UUID submissionId, UUID fileId, String requester) {
+        SubmissionFile file = getFileMetadata(submissionId, fileId, requester);
+        try {
+            return minioService.downloadFile(file.storedName());
+        } catch (RuntimeException ex) {
+            throw new MultiFileException(
+                    "Could not read the file \"" + file.originalName() + "\".",
+                    MultiFileErrorCode.STORAGE_FAILURE, ex);
+        }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -172,9 +191,7 @@ public class MultiFileUploadService {
     }
 
     /**
-     * Browser-facing URL of the stored object. Same shape as the single-file
-     * presigned flow ({@code {publicEndpoint}/{bucket}/{objectName}}) so the
-     * submit path can derive the object name from it the same way.
+     * Browser-facing URL of the stored object. Reuses the single-file storage path/bucket naming.
      */
     private String downloadUrl(String storedName) {
         String endpoint = minioProperties.getPublicEndpoint();
@@ -184,7 +201,6 @@ public class MultiFileUploadService {
 
     private static String objectName(UUID submissionId, String fieldKey, String originalName) {
         return "applications/" + submissionId
-                + "/multi/" + sanitizeSegment(fieldKey)
                 + "/" + UUID.randomUUID() + "-" + sanitizeSegment(originalName);
     }
 
@@ -229,7 +245,6 @@ public class MultiFileUploadService {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
         } catch (NoSuchAlgorithmException ex) {
-            // Every JRE is required to provide SHA-256.
             throw new IllegalStateException("SHA-256 is unavailable in this JVM", ex);
         }
     }

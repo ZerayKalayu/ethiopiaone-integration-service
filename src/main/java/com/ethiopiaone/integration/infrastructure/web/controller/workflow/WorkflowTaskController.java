@@ -10,6 +10,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -46,7 +47,7 @@ public class WorkflowTaskController {
             @PathVariable long userTaskKey
     ) {
         return ResponseEntity.ok(
-                mapper.toTaskResponse(workflowTaskService.getTaskByKey(userTaskKey))
+                mapper.toTaskDetailResponse(workflowTaskService.getTaskByKey(userTaskKey))
         );
     }
 
@@ -72,6 +73,10 @@ public class WorkflowTaskController {
     ) {
         log.info("Completing workflow task. userTaskKey={}", userTaskKey);
 
+        String callerUsername = callerName();
+        String changedBy = request.changedBy() != null && !request.changedBy().isBlank()
+                ? request.changedBy() : callerUsername;
+
         return ResponseEntity.ok(
                 mapper.toTaskResponse(
                         workflowTaskService.completeTask(
@@ -79,9 +84,16 @@ public class WorkflowTaskController {
                                 request.variables() != null
                                         ? request.variables()
                                         : java.util.Map.of(),
-                                request.changedBy()
+                                changedBy,
+                                callerUsername
                         )
                 )
         );
+    }
+
+    private String callerName() {
+        return SecurityContextHolder.getContext().getAuthentication() != null
+                ? SecurityContextHolder.getContext().getAuthentication().getName()
+                : null;
     }
 }

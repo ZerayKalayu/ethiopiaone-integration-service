@@ -23,8 +23,13 @@ public record CustomWfFlowNode(
         String formKey,
         List<String> incomingFlowIds,
         List<String> outgoingFlowIds,
-        Map<String, String> customHeaders
+        Map<String, String> customHeaders,
+        String defaultFlowId
 ) {
+
+    public CustomWfFlowNode(String id, String name, CustomWfElementType type, String taskTopic, String candidateGroups, String formId, String formKey, List<String> incomingFlowIds, List<String> outgoingFlowIds, Map<String, String> customHeaders) {
+        this(id, name, type, taskTopic, candidateGroups, formId, formKey, incomingFlowIds, outgoingFlowIds, customHeaders, null);
+    }
 
     public CustomWfFlowNode {
         incomingFlowIds = List.copyOf(incomingFlowIds);

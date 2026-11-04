@@ -6,6 +6,7 @@ import lombok.Setter;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Declarative specification of a single field in a public service's dynamic
@@ -28,6 +29,13 @@ public class FormFieldDefinition {
 
     /** Whether a value is mandatory. */
     private boolean required = false;
+
+    /**
+     * Conditional required: the field becomes required when every entry matches
+     * the current variable values, e.g. {@code {"docValid": false}} makes the
+     * field required only when {@code docValid} is {@code false}.
+     */
+    private Map<String, Object> requiredWhen = Map.of();
 
     /** For {@link FormFieldType#ENUM}: the allowed raw values. */
     private List<String> allowedValues = new ArrayList<>();

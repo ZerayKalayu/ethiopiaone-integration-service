@@ -6,6 +6,7 @@ import com.ethiopiaone.integration.application.port.out.WorkflowTaskRepository;
 import com.ethiopiaone.integration.application.service.CitizenApplicationService;
 import com.ethiopiaone.integration.customwf.application.port.out.CustomWfInstanceRepository;
 import com.ethiopiaone.integration.customwf.application.port.out.CustomWfTaskRepository;
+import com.ethiopiaone.integration.customwf.application.service.CustomWfTaskHistoryService;
 import com.ethiopiaone.integration.customwf.application.service.CustomWorkflowEngineService;
 import com.ethiopiaone.integration.customwf.domain.enums.CustomWfInstanceStatus;
 import com.ethiopiaone.integration.customwf.domain.enums.CustomWfTaskState;
@@ -58,6 +59,7 @@ class WorkflowTaskServiceCustomBridgeTest {
     @Mock private CustomWfInstanceRepository customInstanceRepository;
     @Mock private CustomWorkflowEngineService customEngine;
     @Mock private CustomWorkflowDomainAdvancementService customAdvancement;
+    @Mock private CustomWfTaskHistoryService customWfTaskHistoryService;
 
     @InjectMocks private WorkflowTaskService service;
 
@@ -105,8 +107,9 @@ class WorkflowTaskServiceCustomBridgeTest {
         when(customTaskRepository.findById(777L)).thenReturn(Optional.of(open));
         when(customInstanceRepository.findById(8L)).thenReturn(Optional.of(instance(8L, app)));
         when(workflowProperties.canUserActOnTask(eq("boss"), anyCollection())).thenReturn(true);
+        when(workflowProperties.isSuperAdmin(eq("boss"))).thenReturn(true);
 
-        service.completeTask(777L, Map.of("approved", true), "boss");
+        service.completeTask(777L, Map.of("approved", true), "boss", "boss");
 
         verify(customAdvancement).advanceAfterCompletion(
                 eq(app), eq("UserTask_2"), eq("SUPERVISOR"), eq("boss"), eq(Map.of("approved", true)));
@@ -118,8 +121,9 @@ class WorkflowTaskServiceCustomBridgeTest {
         when(taskRepository.findByUserTaskKey(888L)).thenReturn(Optional.empty());
         when(customTaskRepository.findById(888L)).thenReturn(Optional.of(open));
         when(customInstanceRepository.findById(9L)).thenReturn(Optional.empty());
+        when(workflowProperties.isSuperAdmin(eq("admin"))).thenReturn(true);
 
-        service.completeTask(888L, Map.of(), null);
+        service.completeTask(888L, Map.of(), null, "admin");
 
         verify(customAdvancement, never()).advanceAfterCompletion(any(), any(), any(), any(), any());
     }

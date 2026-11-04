@@ -2,15 +2,16 @@
 package com.ethiopiaone.integration.infrastructure.web.controller.advice;
 
 import com.ethiopiaone.integration.domain.exception.*;
-import com.ethiopiaone.integration.infrastructure.web.exception.MultiFileErrorCode;
-import com.ethiopiaone.integration.infrastructure.web.exception.MultiFileException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.*;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -94,6 +95,21 @@ public class GlobalExceptionHandler {
                 "applicationStatus", HttpStatus.UNPROCESSABLE_ENTITY.value(),
                 "error", "Validation Failed",
                 "violations", ex.getViolations()
+        ));
+    }
+
+    @ExceptionHandler(FormValidationException.class)
+    public ResponseEntity<Map<String, Object>> handleFormValidation(
+            FormValidationException ex) {
+        // Task-completion form validation failures surface as 400 with a
+        // field-level [{field, message}] error list.
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of(
+                "timestamp", LocalDateTime.now().toString(),
+                "applicationStatus", HttpStatus.BAD_REQUEST.value(),
+                "error", "Validation Failed",
+                "errors", ex.getErrors().stream()
+                        .map(e -> Map.of("field", e.field(), "message", e.message()))
+                        .toList()
         ));
     }
 
@@ -194,10 +210,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * A refused multi-file upload. The enum carries the HTTP status (413 for
-     * size, 415 for type, 409 for a duplicate, ...) so the UI can tell "your
-     * file is too big" apart from a server fault, and the stable code lets it
-     * react without parsing prose.
+     * A refused multi-file upload. Returns HTTP 400 with a per-file error list
+     * for validation errors so the UI/citizen knows exactly which file failed.
      */
     @ExceptionHandler(MultiFileException.class)
     public ResponseEntity<Map<String, Object>> handleMultiFile(MultiFileException ex) {
@@ -207,14 +221,33 @@ public class GlobalExceptionHandler {
             status = HttpStatus.BAD_REQUEST;
         }
         log.warn("Multi-file upload rejected [{}]: {}", code.getCode(), ex.getMessage());
-        return ResponseEntity.status(status).body(Map.of(
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("timestamp", LocalDateTime.now().toString());
+        body.put("applicationStatus", status.value());
+        body.put("error", status.getReasonPhrase());
+        body.put("code", code.getCode());
+        body.put("message", ex.getMessage());
+        if (ex.getFileErrors() != null && !ex.getFileErrors().isEmpty()) {
+            body.put("errors", ex.getFileErrors());
+            body.put("fileErrors", ex.getFileErrors());
+            body.put("violations", ex.getFileErrors().stream().map(FileValidationError::error).toList());
+        }
+        return ResponseEntity.status(status).body(body);
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Map<String, Object>> handleMaxUploadSize(MaxUploadSizeExceededException ex) {
+        log.warn("Multi-file upload rejected [multi.file.too_large]: {}", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of(
                 "timestamp", LocalDateTime.now().toString(),
-                "applicationStatus", status.value(),
-                "error", status.getReasonPhrase(),
-                "code", code.getCode(),
-                "message", ex.getMessage()
+                "applicationStatus", HttpStatus.BAD_REQUEST.value(),
+                "error", HttpStatus.BAD_REQUEST.getReasonPhrase(),
+                "code", MultiFileErrorCode.TOTAL_SIZE_EXCEEDED.getCode(),
+                "message", "The upload exceeds the maximum request size.",
+                "errors", List.of(new FileValidationError("request", "The upload exceeds the maximum request size.", MultiFileErrorCode.TOTAL_SIZE_EXCEEDED.getCode()))
         ));
     }
+
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleGeneric(Exception ex) {

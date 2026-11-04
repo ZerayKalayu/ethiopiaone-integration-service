@@ -5,6 +5,8 @@ import com.ethiopiaone.integration.customwf.domain.enums.WfPackageStatus;
 import com.ethiopiaone.integration.customwf.domain.model.FormDefinition;
 import com.ethiopiaone.integration.customwf.domain.model.WfPackage;
 import com.ethiopiaone.integration.domain.exception.CitizenApplicationValidationException;
+import com.ethiopiaone.integration.domain.exception.FormFieldError;
+import com.ethiopiaone.integration.domain.exception.FormValidationException;
 import com.ethiopiaone.integration.domain.model.ServiceWorkflowBinding;
 import com.ethiopiaone.integration.domain.model.form.FormFieldDefinition;
 import com.ethiopiaone.integration.domain.model.form.FormFieldType;
@@ -551,4 +553,129 @@ class FormSchemaServiceTest {
 
         assertThat(service.resolvePublishedForm(businessServiceId, "LOST")).isEmpty();
     }
+
+    // ── P9: task-completion variable validation against a form schema ────────
+
+    private FormSchema taskSchema() {
+        FormFieldDefinition docValid = new FormFieldDefinition();
+        docValid.setKey("docValid");
+        docValid.setType(FormFieldType.BOOLEAN);
+        docValid.setRequired(true);
+
+        FormFieldDefinition rejectionReason = new FormFieldDefinition();
+        rejectionReason.setKey("rejectionReason");
+        rejectionReason.setType(FormFieldType.TEXT);
+        rejectionReason.setRequiredWhen(Map.of("docValid", false));
+
+        FormFieldDefinition fullName = new FormFieldDefinition();
+        fullName.setKey("fullName");
+        fullName.setType(FormFieldType.TEXT);
+        fullName.setRequired(true);
+
+        FormFieldDefinition fee = new FormFieldDefinition();
+        fee.setKey("fee");
+        fee.setType(FormFieldType.NUMBER);
+
+        FormSchema schema = new FormSchema();
+        schema.setTitle("Document Review");
+        schema.setFields(List.of(docValid, rejectionReason, fullName, fee));
+        return schema;
+    }
+
+    @Test
+    void validateTaskVariablesCoercesBooleanStrings() {
+        Map<String, Object> variables = new LinkedHashMap<>();
+        variables.put("docValid", "true");
+        variables.put("fullName", "Abebe Bekele");
+        variables.put("fee", "25000");
+
+        Map<String, Object> out = service().validateTaskVariables(taskSchema(), variables);
+
+        assertThat(out.get("docValid")).isEqualTo(Boolean.TRUE);
+        assertThat(out.get("docValid")).isInstanceOf(Boolean.class);
+        assertThat(out.get("fullName")).isEqualTo("Abebe Bekele");
+        assertThat(out.get("fee")).isEqualTo(25000L);
+        assertThat(out.get("fee")).isInstanceOf(Long.class);
+        // Unknown keys are never stored.
+        assertThat(out).doesNotContainKey("applicationId").doesNotContainKey("formData");
+    }
+
+    @Test
+    void validateTaskVariablesRejectsUnknownKeys() {
+        Map<String, Object> variables = new LinkedHashMap<>();
+        variables.put("docValid", true);
+        variables.put("fullName", "Abebe Bekele");
+        variables.put("applicationId", "APP-999");
+        variables.put("bogus", 1);
+
+        assertThatThrownBy(() -> service().validateTaskVariables(taskSchema(), variables))
+                .isInstanceOf(FormValidationException.class)
+                .satisfies(ex -> assertThat(((FormValidationException) ex).getErrors())
+                        .anyMatch(e -> e.field().equals("applicationId")
+                                && e.message().contains("not part of the form schema"))
+                        .anyMatch(e -> e.field().equals("bogus")));
+    }
+
+    @Test
+    void validateTaskVariablesEnforcesRequiredFields() {
+        assertThatThrownBy(() -> service().validateTaskVariables(taskSchema(), Map.of()))
+                .isInstanceOf(FormValidationException.class)
+                .satisfies(ex -> assertThat(((FormValidationException) ex).getErrors())
+                        .extracting(FormFieldError::field)
+                        .containsExactlyInAnyOrder("docValid", "fullName"));
+    }
+
+    @Test
+    void validateTaskVariablesEnforcesConditionalRequired() {
+        FormSchemaService service = service();
+
+        // rejectionReason required only when docValid is false.
+        assertThatThrownBy(() -> service.validateTaskVariables(taskSchema(),
+                new LinkedHashMap<>(Map.of("docValid", false, "fullName", "Abebe"))))
+                .satisfies(ex -> assertThat(((FormValidationException) ex).getErrors())
+                        .anyMatch(e -> e.field().equals("rejectionReason")));
+
+        // docValid true => rejectionReason not required.
+        service.validateTaskVariables(taskSchema(),
+                new LinkedHashMap<>(Map.of("docValid", true, "fullName", "Abebe")));
+    }
+
+    @Test
+    void validateTaskVariablesRejectsNonBooleanForCheckbox() {
+        assertThatThrownBy(() -> service().validateTaskVariables(taskSchema(),
+                new LinkedHashMap<>(Map.of("docValid", "maybe", "fullName", "Abebe"))))
+                .isInstanceOf(FormValidationException.class)
+                .satisfies(ex -> assertThat(((FormValidationException) ex).getErrors())
+                        .anyMatch(e -> e.field().equals("docValid")
+                                && e.message().contains("boolean")));
+    }
+
+    @Test
+    void schemaForFormKeyReturnsPublishedFormSchema() {
+        FormDefinition formDef = new FormDefinition(1L, businessServiceId, null, "REVIEW_FORM", 1,
+                "Document Review", Map.of("type", "object", "properties", Map.of("docValid",
+                Map.of("type", "boolean")), "required", List.of("docValid")),
+                Map.of(), FormDefinitionStatus.PUBLISHED, null, null);
+
+        var forms = org.mockito.Mockito.mock(
+                com.ethiopiaone.integration.customwf.application.port.out.FormDefinitionRepository.class);
+        org.mockito.Mockito.when(forms.findPublishedForKey("REVIEW_FORM"))
+                .thenReturn(Optional.of(formDef));
+        org.mockito.Mockito.when(forms.findPublishedForKey("MISSING"))
+                .thenReturn(Optional.empty());
+
+        FormSchemaService service = new FormSchemaService(new WorkflowProperties(), forms,
+                org.mockito.Mockito.mock(
+                        com.ethiopiaone.integration.application.port.out.ServiceWorkflowBindingRepository.class),
+                org.mockito.Mockito.mock(
+                        com.ethiopiaone.integration.customwf.application.port.out.WfPackageRepository.class));
+
+        assertThat(service.schemaForFormKey("REVIEW_FORM")).isPresent();
+        assertThat(service.schemaForFormKey("REVIEW_FORM").get().getFields())
+                .extracting(f -> f.getKey()).containsExactly("docValid");
+        assertThat(service.schemaForFormKey("MISSING")).isEmpty();
+        assertThat(service.schemaForFormKey(null)).isEmpty();
+        assertThat(service.schemaForFormKey("")).isEmpty();
+    }
 }
+

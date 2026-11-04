@@ -109,7 +109,7 @@ public class BpmnXmlParser {
                         }
                     }
                     nodes.add(new CustomWfFlowNode(id, attr(e, "name"), type, topic, candidateGroups,
-                            formId(e), formKey(e), incoming, outgoing, customHeaders));
+                            formId(e), formKey(e), incoming, outgoing, customHeaders, attr(e, "default")));
                 }
             }
 

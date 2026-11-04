@@ -2,11 +2,15 @@
 package com.ethiopiaone.integration.infrastructure.web.controller;
 
 import com.ethiopiaone.integration.application.service.MultiFileLimits;
+import com.ethiopiaone.integration.application.service.MultiFileProperties;
 import com.ethiopiaone.integration.application.service.MultiFileUploadService;
+import com.ethiopiaone.integration.domain.model.SubmissionFile;
 import com.ethiopiaone.integration.infrastructure.web.dto.multifile.ListMultiFileFileMetaResponse;
 import com.ethiopiaone.integration.infrastructure.web.dto.multifile.MultiFileFileMetaResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -18,24 +22,19 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Multi-file uploads for one form field of one citizen submission.
+ * Multi-file uploads for citizen submissions.
  *
  * <p>{@code submissionId} is the client-generated application UUID the apply
- * page already uses, so a file can be attached before the application row
- * exists. The endpoint sits under {@code /api/v2} and is JWT-protected like the
- * rest of the API (the apply page is behind the auth guard).</p>
- *
- * <p>Limits are optional form fields: the citizen form schema supplies them,
- * and {@link MultiFileLimits} clamps whatever arrives to the platform ceiling.
- * </p>
+ * page already uses. Accepts multiple files for a submission with optional fieldKey param.</p>
  */
 @Slf4j
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/v2/submissions/{submissionId}/files")
+@RequestMapping({"/api/v2/submissions/{submissionId}/files", "/api/v1/submissions/{submissionId}/files"})
 public class MultiFileUploadController {
 
     private final MultiFileUploadService multiFileService;
+    private final MultiFileProperties properties;
 
     // ── POST: attach one or more files to a submission/field ──────────────────
 
@@ -43,19 +42,20 @@ public class MultiFileUploadController {
                  produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<List<MultiFileFileMetaResponse>> uploadFiles(
             @PathVariable UUID submissionId,
-            @RequestParam("fieldKey") String fieldKey,
             @RequestPart("files") List<MultipartFile> files,
+            @RequestParam(value = "fieldKey", required = false) String fieldKey,
             @RequestParam(value = "maxFiles", required = false) Integer maxFiles,
             @RequestParam(value = "maxFileSizeMb", required = false) Integer maxFileSizeMb,
             @RequestParam(value = "maxTotalSizeMb", required = false) Integer maxTotalSizeMb,
             @RequestParam(value = "accept", required = false) String accept,
             Authentication authentication
     ) {
-        MultiFileLimits limits = MultiFileLimits.resolve(maxFiles, maxFileSizeMb, maxTotalSizeMb, accept);
+        MultiFileLimits limits = MultiFileLimits.resolve(properties, maxFiles, maxFileSizeMb, maxTotalSizeMb, accept);
+        String effectiveFieldKey = (fieldKey != null && !fieldKey.isBlank()) ? fieldKey : "attachments";
 
         List<MultiFileFileMetaResponse> uploaded = multiFileService.uploadFiles(
                 submissionId,
-                fieldKey,
+                effectiveFieldKey,
                 files,
                 limits,
                 username(authentication)
@@ -80,10 +80,33 @@ public class MultiFileUploadController {
     @DeleteMapping("/{fileId}")
     public ResponseEntity<Void> deleteFile(
             @PathVariable UUID submissionId,
-            @PathVariable UUID fileId
+            @PathVariable UUID fileId,
+            Authentication authentication
     ) {
-        multiFileService.deleteFile(submissionId, fileId);
+        multiFileService.deleteFile(submissionId, fileId, username(authentication));
         return ResponseEntity.noContent().build();
+    }
+
+    // ── GET: download one file (owner-restricted) ──────────────────────────────
+
+    @GetMapping("/{fileId}/download")
+    public ResponseEntity<InputStreamResource> downloadFile(
+            @PathVariable UUID submissionId,
+            @PathVariable UUID fileId,
+            Authentication authentication
+    ) {
+        SubmissionFile file = multiFileService.getFileMetadata(
+                submissionId, fileId, username(authentication));
+        InputStreamResource resource = new InputStreamResource(
+                multiFileService.downloadFile(submissionId, fileId, username(authentication)));
+
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + file.originalName() + "\"")
+                .contentType(MediaType.parseMediaType(
+                        file.mimeType() == null ? "application/octet-stream" : file.mimeType()))
+                .contentLength(file.sizeBytes())
+                .body(resource);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

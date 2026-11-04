@@ -34,11 +34,13 @@ spring:
 
   # Multi-file uploads POST whole batches through the API (the single-file path
   # PUTs straight to MinIO with a presigned URL and never touches this limit).
-  # Keep the request limit under the edge proxy's client_max_body_size (25 MB).
+  # Keep the request limit UNDER the edge proxy's client_max_body_size (25 MB)
+  # so the app-level JSON 413 error always wins instead of hitting nginx's
+  # generic 413 page.
   servlet:
     multipart:
-      max-file-size: 25MB
-      max-request-size: 25MB
+      max-file-size: 10MB
+      max-request-size: 20MB
 
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
@@ -158,8 +160,17 @@ integration:
   simulation:
     default-mode: AUTO_APPROVE
 
-# ── JWT (local password authentication) ───────────────────────────────────────
+# ── Multi-file upload configuration ───────────────────────────────────────────
 app:
+  multi-file:
+    max-files: ${MULTI_FILE_MAX_FILES:10}
+    max-file-size: ${MULTI_FILE_MAX_FILE_SIZE:10MB}
+    max-total-size: ${MULTI_FILE_MAX_TOTAL_SIZE:20MB}
+    allowed-types:
+      - application/pdf
+      - image/png
+      - image/jpeg
+      - image/jpg
   cors:
     # Browser origins allowed to call /api/** (comma separated).
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200,http://localhost:4300}
@@ -598,6 +609,7 @@ ethiopiaone:
               - key: drivingSchool
                 label: Driving School
                 type: TEXT
+                required: true
               - key: medicalReportNumber
                 label: Medical Report Number
                 type: TEXT

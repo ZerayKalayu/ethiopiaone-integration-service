@@ -24,7 +24,7 @@ public final class ConditionEvaluator {
     private ConditionEvaluator() {
     }
 
-    public static boolean evaluate(String expression, Map<String, Object> variables) {
+public static boolean evaluate(String expression, Map<String, Object> variables) {
         if (expression == null || expression.isBlank()) {
             return true;
         }
@@ -34,7 +34,17 @@ public final class ConditionEvaluator {
         if (simple.matches()) {
             expr = simple.group(1).trim();
         }
-        return evaluateOr(expr, variables);
+        // Build evaluation context: top-level + formData fields (top-level wins)
+        Map<String, Object> ctx = new java.util.HashMap<>(variables == null ? java.util.Map.of() : variables);
+        Object formData = ctx.get("formData");
+        if (formData instanceof Map<?, ?> fd) {
+            for (Map.Entry<?, ?> entry : fd.entrySet()) {
+                if (entry.getKey() != null && !ctx.containsKey(String.valueOf(entry.getKey()))) {
+                    ctx.put(String.valueOf(entry.getKey()), entry.getValue());
+                }
+            }
+        }
+        return evaluateOr(expr, ctx);
     }
 
     private static boolean evaluateOr(String expr, Map<String, Object> variables) {
@@ -65,12 +75,17 @@ public final class ConditionEvaluator {
         if (!t.contains(" ") && !t.contains(">") && !t.contains("<") && !t.contains("=")) {
             Object v = resolveName(t, variables);
             if (v == null) {
-                return Boolean.parseBoolean(t);
+                if ("true".equalsIgnoreCase(t)) return true;
+                if ("false".equalsIgnoreCase(t)) return false;
+                throw new IllegalArgumentException("Gateway condition variable '" + t + "' is not set. Variables available: " + variableNames(variables));
             }
             if (v instanceof Boolean) {
                 return (Boolean) v;
             }
-            return false;
+            String s = String.valueOf(v).trim();
+            if ("true".equalsIgnoreCase(s)) return true;
+            if ("false".equalsIgnoreCase(s)) return false;
+            throw new IllegalArgumentException("Gateway condition variable '" + t + "' has non-boolean value");
         }
 
         Matcher m = TERM.matcher(t);
@@ -83,11 +98,23 @@ public final class ConditionEvaluator {
 
         if (op == null) {
             // bare truthiness: "=approved"
-            Object v = variables.get(name);
-            return v instanceof Boolean ? (Boolean) v : v != null;
+            Object v = resolveName(name, variables);
+            if (v == null) {
+                throw new IllegalArgumentException("Gateway condition variable '" + name + "' is not set. Variables available: " + variableNames(variables));
+            }
+            if (v instanceof Boolean) {
+                return (Boolean) v;
+            }
+            String s = String.valueOf(v).trim();
+            if ("true".equalsIgnoreCase(s)) return true;
+            if ("false".equalsIgnoreCase(s)) return false;
+            throw new IllegalArgumentException("Gateway condition variable '" + name + "' has non-boolean value");
         }
 
-        Object left = variables.get(name);
+        Object left = resolveName(name, variables);
+        if (left == null && !variables.containsKey(name) && !isLiteral(name)) {
+            throw new IllegalArgumentException("Gateway condition variable '" + name + "' is not set. Variables available: " + variableNames(variables));
+        }
 
         // Special case: right side is a bare identifier (variable == variable).
         Object right;
@@ -99,8 +126,14 @@ public final class ConditionEvaluator {
             right = rawRight.substring(1, rawRight.length() - 1);
         } else if (isNumber(rawRight)) {
             right = new BigDecimal(rawRight);
+        } else if (variables.containsKey(rawRight)) {
+            right = resolveName(rawRight, variables);
         } else {
-            right = variables.get(rawRight);
+            // might be missing variable
+            right = resolveName(rawRight, variables);
+            if (right == null && !"true".equalsIgnoreCase(rawRight) && !"false".equalsIgnoreCase(rawRight)) {
+                throw new IllegalArgumentException("Gateway condition variable '" + rawRight + "' is not set. Variables available: " + variableNames(variables));
+            }
         }
 
         return compare(left, op, right);
@@ -162,12 +195,24 @@ public final class ConditionEvaluator {
         return v;
     }
 
-    private static boolean isNumber(String s) {
-        try {
-            new BigDecimal(s);
-            return true;
-        } catch (NumberFormatException e) {
-            return false;
+    private static boolean isLiteral(String name) {
+        if (name == null) return false;
+        if ("true".equalsIgnoreCase(name) || "false".equalsIgnoreCase(name)) return true;
+        if (name.startsWith("\"") && name.endsWith("\"")) return true;
+        return isNumber(name);
+    }
+
+    private static String variableNames(Map<String, Object> variables) {
+        if (variables == null || variables.isEmpty()) return "[]";
+        java.util.List<String> names = new java.util.ArrayList<>(variables.keySet());
+        java.util.Collections.sort(names);
+        // Filter sensitive
+        java.util.List<String> safe = new java.util.ArrayList<>();
+        for (String n : names) {
+            String lower = n.toLowerCase();
+            if (lower.contains("fullname") || lower.contains("dateofbirth") || lower.contains("phonenumber") || lower.contains("email")) continue;
+            safe.add(n);
         }
+        return safe.toString();
     }
 }
